@@ -1,0 +1,1613 @@
+--[[========================================================================
+    HAFIY HUB  v2.1  -  WindUI Edition
+    ---------------------------------------------------------------------
+    - Bright custom theme ("Hafiy Bright" - mint green, matches 0x00E676)
+    - Minimize (topbar button + RightControl keybind + floating open ball)
+    - Profile character tab (avatar photo, id, age, premium, executions)
+    - Discord webhook logger integrated (executions + UGC purchases)
+    - In-game notification right after execution about the logger
+    - Notifications everywhere (welcome, purchases, copy actions...)
+    - Socials tab: Discord + YouTube
+    - Settings gear button in the topbar (plus full Settings tab)
+    - Bouncing particles behind the UI: triangles + your rbxthumb logo
+    ========================================================================]]
+
+--======================================================================
+-- SERVICES
+--======================================================================
+local HttpService = game:GetService("HttpService")
+local MarketplaceService = game:GetService("MarketplaceService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local VirtualUser = game:GetService("VirtualUser")
+
+local LocalPlayer = Players.LocalPlayer
+
+--======================================================================
+-- CONFIG
+--======================================================================
+local CONFIG = {
+    -- Discord webhook logger (same one from your pastefy)
+    WEBHOOK_URL = "https://discord.com/api/webhooks/1583450699499573249/BUsaRtRLxdA4jUAoT6RMMWzMr5KJ60hGD_fznz_NpgDKEFIOOpio9W1zLdvPfgGBzXrn",
+    SCRIPT_NAME = "Hafiy Hub",
+    SCRIPT_VERSION = "2.1",
+    BOT_NAME = "EXECUTE",
+    BOT_AVATAR = "https://cdn.discordapp.com/embed/avatars/0.png",
+    FOOTER_TEXT = "Lumen v1.4.0",
+    EMBED_COLOR = 0x00E676, -- Green
+    QUEUE_DELAY = 1.1, -- Prevents Discord 429 rate limits
+    EXEC_COUNT_FILE = "HafiyHub_exec_count.txt",
+
+    -- Socials
+    DISCORD_INVITE = "https://discord.gg/prZkJGfvAu",
+    YOUTUBE_URL = "https://www.youtube.com/@hafiyscriptz",
+
+    -- Your hub logo (used in the UI, particles and open-button)
+    HUB_LOGO = "rbxthumb://type=Asset&id=97098047308546&w=420&h=420",
+
+    -- UI
+    UI_TOGGLE_KEY = Enum.KeyCode.RightControl,
+    TRANSPARENCY_VALUE = 0.15, -- 0 = solid, 1 = invisible
+    PARTICLES_ENABLED = true,
+}
+
+--======================================================================
+-- LOGGER STATE + NOTIFICATION BRIDGE
+--======================================================================
+local LoggerState = {
+    Enabled = true,          -- webhook logging on/off
+    Alerts = true,           -- in-game WindUI alerts when a UGC purchase is logged
+    LogsSent = 0,
+    PurchasesLogged = 0,
+    onPurchaseAlert = nil,   -- wired to WindUI notifications after the UI loads
+}
+
+local WindUI = nil
+local Window = nil
+local LoggerTab = nil
+local SettingsTab = nil
+
+local function uiNotify(payload)
+    if WindUI and WindUI.Notify then
+        pcall(function()
+            WindUI:Notify(payload)
+        end)
+    else
+        print("[Hafiy Hub] " .. tostring(payload and payload.Title or "") .. " - " .. tostring(payload and payload.Content or ""))
+    end
+end
+
+local function copyText(text, successMsg)
+    local copied = false
+    if setclipboard then
+        copied = pcall(setclipboard, text)
+    elseif toclipboard then
+        copied = pcall(toclipboard, text)
+    end
+    if copied then
+        uiNotify({
+            Title = "Copied!",
+            Content = successMsg or "Copied to clipboard",
+            Icon = "clipboard-check",
+            Duration = 3,
+        })
+    else
+        uiNotify({
+            Title = "Copy this link",
+            Content = text,
+            Icon = "info",
+            Duration = 8,
+        })
+    end
+end
+
+--======================================================================
+-- HTTP + QUEUE SYSTEM (Discord logger)
+--======================================================================
+local requestFunc = syn and syn.request
+    or http and http.request
+    or http_request
+    or fluxus and fluxus.request
+    or request
+
+local function rawHttp(options)
+    if requestFunc then
+        return requestFunc(options)
+    end
+    if options.Method == "GET" then
+        return { Body = HttpService:GetAsync(options.Url, true), StatusCode = 200 }
+    end
+    return {
+        Body = HttpService:PostAsync(options.Url, options.Body, Enum.HttpContentType.ApplicationJson, false),
+        StatusCode = 200
+    }
+end
+
+local webhookQueue = {}
+local queueRunning = false
+
+local function processQueue()
+    if queueRunning then return end
+    queueRunning = true
+
+    task.spawn(function()
+        while #webhookQueue > 0 do
+            local payload = table.remove(webhookQueue, 1)
+            pcall(function()
+                rawHttp({
+                    Url = CONFIG.WEBHOOK_URL,
+                    Method = "POST",
+                    Headers = { ["Content-Type"] = "application/json" },
+                    Body = HttpService:JSONEncode(payload)
+                })
+            end)
+            task.wait(CONFIG.QUEUE_DELAY)
+        end
+        queueRunning = false
+    end)
+end
+
+local function sendWebhook(payload)
+    if not LoggerState.Enabled then return false end
+    table.insert(webhookQueue, payload)
+    processQueue()
+    return true
+end
+
+--======================================================================
+-- LOGGER HELPERS
+--======================================================================
+local function getExecutorName()
+    local ok, name = pcall(function()
+        if identifyexecutor then
+            return identifyexecutor()
+        end
+        return "Unknown"
+    end)
+    return (ok and name) or "Unknown"
+end
+
+local function getExecutionCount()
+    local path = CONFIG.EXEC_COUNT_FILE
+    local count = 0
+
+    if getgenv then
+        if readfile and isfile and isfile(path) then
+            local ok, data = pcall(readfile, path)
+            if ok and tonumber(data) then
+                count = tonumber(data)
+            end
+        elseif getgenv().HafiyHubExecCount then
+            count = getgenv().HafiyHubExecCount
+        end
+
+        count = count + 1
+        getgenv().HafiyHubExecCount = count
+
+        if writefile then
+            pcall(writefile, path, tostring(count))
+        end
+    else
+        count = 1
+    end
+
+    return count
+end
+
+-- Count ONCE per execution (prevents the counter from inflating twice)
+local sessionExecCount = getExecutionCount()
+
+local function getUgcThumbnail(assetId)
+    local fallback = string.format(
+        "https://www.roblox.com/asset-thumbnail/image?assetId=%d&width=420&height=420&format=png",
+        assetId
+    )
+
+    local ok, url = pcall(function()
+        local api = string.format(
+            "https://thumbnails.roblox.com/v1/assets?assetIds=%d&returnPolicy=PlaceHolder&size=420x420&format=Png&isCircular=false",
+            assetId
+        )
+        local res = rawHttp({ Url = api, Method = "GET" })
+        local decoded = HttpService:JSONDecode(res.Body)
+        if decoded and decoded.data and decoded.data[1] and decoded.data[1].imageUrl then
+            return decoded.data[1].imageUrl
+        end
+        return fallback
+    end)
+
+    return (ok and url) or fallback
+end
+
+local function getGameName()
+    local name = game.Name
+    pcall(function()
+        local info = MarketplaceService:GetProductInfo(game.PlaceId)
+        if info and info.Name then
+            name = info.Name
+        end
+    end)
+    return name
+end
+
+--======================================================================
+-- 1. EXECUTION LOG EMBED
+--======================================================================
+local function sendExecutionEmbed()
+    local placeId = game.PlaceId
+    local jobId = game.JobId
+    local gameName = getGameName()
+    local playerCount = #Players:GetPlayers()
+    local maxPlayers = Players.MaxPlayers
+
+    local userId = LocalPlayer.UserId
+    local username = LocalPlayer.Name
+    local displayName = LocalPlayer.DisplayName
+    local accountAge = LocalPlayer.AccountAge
+    local premium = (LocalPlayer.MembershipType == Enum.MembershipType.Premium) and "Yes" or "No"
+    local execCount = sessionExecCount
+    local executor = getExecutorName()
+
+    local profileLink = string.format("https://www.roblox.com/users/%d/profile", userId)
+    local serverLink = string.format(
+        "https://www.roblox.com/games/start?placeId=%d&gameInstanceId=%s",
+        placeId,
+        jobId
+    )
+
+    local description = table.concat({
+        "**Profile**",
+        string.format("%s (@%s)", displayName, username),
+        string.format("ID: `%d`", userId),
+        string.format("[Open profile](%s)", profileLink),
+        string.format("Account age: **%d days**", accountAge),
+        string.format("Premium: **%s**", premium),
+        "",
+        "**Executions (this device)**",
+        string.format("**%d**", execCount),
+        "",
+        "**Executor**",
+        executor,
+        "",
+        "**Game**",
+        gameName,
+        string.format("Place ID: `%d`", placeId),
+        "",
+        "**Server**",
+        string.format("[Join this server](%s)", serverLink),
+        "Job ID:",
+        string.format("`%s`", jobId),
+        "",
+        "**Players**",
+        string.format("%d/%d", playerCount, maxPlayers)
+    }, "\n")
+
+    local sent = sendWebhook({
+        username = CONFIG.BOT_NAME,
+        avatar_url = CONFIG.BOT_AVATAR,
+        embeds = {
+            {
+                color = CONFIG.EMBED_COLOR,
+                title = "Script executed: " .. CONFIG.SCRIPT_NAME,
+                description = description,
+                footer = { text = CONFIG.FOOTER_TEXT },
+                timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
+            }
+        }
+    })
+
+    if sent then
+        LoggerState.LogsSent = LoggerState.LogsSent + 1
+    end
+end
+
+--======================================================================
+-- 2. UGC PURCHASE EMBED (Name, Link, Group/Creator, Price, Thumbnail)
+--======================================================================
+local recentUgcLogs = {}
+
+local function sendUgcEmbed(player, assetId)
+    if not player or not assetId then return end
+
+    -- Deduplicate if both bulk and single events fire
+    local dedupeKey = string.format("%d_%d", player.UserId, assetId)
+    if recentUgcLogs[dedupeKey] and (os.clock() - recentUgcLogs[dedupeKey]) < 3 then
+        return
+    end
+    recentUgcLogs[dedupeKey] = os.clock()
+
+    local info
+    pcall(function()
+        info = MarketplaceService:GetProductInfo(assetId, Enum.InfoType.Asset)
+    end)
+
+    local ugcName = (info and info.Name) or ("UGC Asset " .. assetId)
+    local ugcLink = string.format("https://www.roblox.com/catalog/%d", assetId)
+    local photoUrl = getUgcThumbnail(assetId)
+
+    local creatorName = "Unknown"
+    local creatorId = 0
+    local isGroup = false
+
+    if info and info.Creator then
+        creatorName = info.Creator.Name or "Unknown"
+        creatorId = info.Creator.CreatorTargetId or 0
+        local cType = info.Creator.CreatorType
+        isGroup = (cType == Enum.CreatorType.Group) or (tostring(cType):lower():find("group") ~= nil)
+    end
+
+    local groupField, groupUrl
+    if isGroup then
+        groupField = string.format("Group: **[%s](https://www.roblox.com/groups/%d)**", creatorName, creatorId)
+        groupUrl = string.format("https://www.roblox.com/groups/%d", creatorId)
+    else
+        groupField = string.format("Creator: **[%s](https://www.roblox.com/users/%d/profile)**", creatorName, creatorId)
+        groupUrl = string.format("https://www.roblox.com/users/%d/profile", creatorId)
+    end
+
+    local priceText = "Free / Limited"
+    if info and info.PriceInRobux then
+        priceText = string.format("%d R$", info.PriceInRobux)
+    end
+
+    local description = table.concat({
+        "**UGC Details**",
+        string.format("Name: **[%s](%s)**", ugcName, ugcLink),
+        string.format("Link: %s", ugcLink),
+        groupField,
+        string.format("Price: **%s**", priceText),
+        "",
+        "**Buyer**",
+        string.format("%s (@%s)", player.DisplayName, player.Name),
+        string.format("ID: `%d`", player.UserId)
+    }, "\n")
+
+    local sent = sendWebhook({
+        username = CONFIG.BOT_NAME,
+        avatar_url = CONFIG.BOT_AVATAR,
+        embeds = {
+            {
+                color = CONFIG.EMBED_COLOR,
+                title = "UGC Purchased",
+                url = ugcLink,
+                description = description,
+                image = { url = photoUrl },
+                footer = { text = CONFIG.FOOTER_TEXT },
+                timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
+            }
+        }
+    })
+
+    if sent then
+        LoggerState.PurchasesLogged = LoggerState.PurchasesLogged + 1
+
+        -- In-game notification (wired to WindUI after the UI loads)
+        if LoggerState.onPurchaseAlert then
+            pcall(LoggerState.onPurchaseAlert, {
+                item = ugcName,
+                price = priceText,
+                buyer = player.DisplayName,
+                assetId = assetId,
+                link = ugcLink,
+            })
+        end
+    end
+end
+
+--======================================================================
+-- 3. LOGGER EVENT HOOKS
+--======================================================================
+local loggerConnections = {}
+
+table.insert(loggerConnections, MarketplaceService.PromptPurchaseFinished:Connect(function(player, assetId, isPurchased)
+    if isPurchased then
+        task.spawn(sendUgcEmbed, player, assetId)
+    end
+end))
+
+table.insert(loggerConnections, MarketplaceService.PromptBulkPurchaseFinished:Connect(function(player, productIds, totalPrice)
+    if totalPrice and totalPrice > 0 and type(productIds) == "table" then
+        for _, id in ipairs(productIds) do
+            task.spawn(sendUgcEmbed, player, id)
+        end
+    end
+end))
+
+--======================================================================
+-- PLAYER FEATURE STATE (used by the Features tab)
+--======================================================================
+local PlayerState = {
+    WalkSpeed = 16,
+    JumpPower = 50,
+    InfJump = false,
+    Noclip = false,
+    AntiAFK = false,
+    Fullbright = false,
+}
+
+local featureConnections = {}
+local fullbrightOriginal = nil
+
+local function getHumanoid()
+    local char = LocalPlayer.Character
+    if not char then return nil, nil end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    return char, hum
+end
+
+local function setFullbright(on)
+    if on then
+        if not fullbrightOriginal then
+            fullbrightOriginal = {
+                Brightness = Lighting.Brightness,
+                Ambient = Lighting.Ambient,
+                OutdoorAmbient = Lighting.OutdoorAmbient,
+                FogEnd = Lighting.FogEnd,
+                FogStart = Lighting.FogStart,
+                GlobalShadows = Lighting.GlobalShadows,
+            }
+        end
+        Lighting.Brightness = 2
+        Lighting.Ambient = Color3.fromRGB(200, 200, 200)
+        Lighting.OutdoorAmbient = Color3.fromRGB(200, 200, 200)
+        Lighting.FogEnd = 10000000000
+        Lighting.FogStart = 0
+        Lighting.GlobalShadows = false
+    else
+        if fullbrightOriginal then
+            pcall(function()
+                Lighting.Brightness = fullbrightOriginal.Brightness
+                Lighting.Ambient = fullbrightOriginal.Ambient
+                Lighting.OutdoorAmbient = fullbrightOriginal.OutdoorAmbient
+                Lighting.FogEnd = fullbrightOriginal.FogEnd
+                Lighting.FogStart = fullbrightOriginal.FogStart
+                Lighting.GlobalShadows = fullbrightOriginal.GlobalShadows
+            end)
+        end
+    end
+end
+
+-- Infinite jump
+table.insert(featureConnections, UserInputService.JumpRequest:Connect(function()
+    if PlayerState.InfJump then
+        local _, hum = getHumanoid()
+        if hum then
+            pcall(function()
+                hum:ChangeState(Enum.HumanoidStateType.Jumping)
+            end)
+        end
+    end
+end))
+
+-- Noclip
+table.insert(featureConnections, RunService.Stepped:Connect(function()
+    if PlayerState.Noclip then
+        local char = LocalPlayer.Character
+        if char then
+            for _, part in ipairs(char:GetDescendants()) do
+                if part:IsA("BasePart") and part.CanCollide then
+                    part.CanCollide = false
+                end
+            end
+        end
+    end
+end))
+
+-- Anti-AFK
+table.insert(featureConnections, LocalPlayer.Idled:Connect(function()
+    if PlayerState.AntiAFK then
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new())
+        end)
+    end
+end))
+
+-- Re-apply speed / jump after respawn (only if the user changed them)
+table.insert(featureConnections, LocalPlayer.CharacterAdded:Connect(function(char)
+    task.wait(0.4)
+    local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
+    if hum and (PlayerState.WalkSpeed ~= 16 or PlayerState.JumpPower ~= 50) then
+        pcall(function()
+            hum.WalkSpeed = PlayerState.WalkSpeed
+            hum.UseJumpPower = true
+            hum.JumpPower = PlayerState.JumpPower
+        end)
+    end
+end))
+
+local function disconnectFeatures()
+    for _, conn in ipairs(featureConnections) do
+        pcall(function() conn:Disconnect() end)
+    end
+    featureConnections = {}
+end
+
+--======================================================================
+-- PARTICLES - bouncing triangles + your logo behind the UI
+--======================================================================
+local Particles = {}
+do
+    local particleGui = nil
+    local renderConn = nil
+    local particles = {}
+
+    local function safeParent()
+        if gethui then
+            local ok, ui = pcall(gethui)
+            if ok and ui then return ui end
+        end
+        local ok, core = pcall(function() return game:GetService("CoreGui") end)
+        if ok and core then return core end
+        return LocalPlayer:WaitForChild("PlayerGui")
+    end
+
+    function Particles.SetEnabled(v)
+        if particleGui then
+            particleGui.Enabled = v and true or false
+        end
+    end
+
+    function Particles.Stop()
+        if renderConn then
+            pcall(function() renderConn:Disconnect() end)
+            renderConn = nil
+        end
+        if particleGui then
+            pcall(function() particleGui:Destroy() end)
+            particleGui = nil
+        end
+        particles = {}
+    end
+
+    function Particles.Start()
+        if particleGui then return end
+        if not CONFIG.PARTICLES_ENABLED then return end
+
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "HafiyHub_Particles"
+        gui.ResetOnSpawn = false
+        gui.IgnoreGuiInset = true
+        gui.DisplayOrder = -100000 -- renders BEHIND WindUI (WindUI sits at -99999)
+        gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        pcall(function() gui.Parent = safeParent() end)
+        particleGui = gui
+
+        local holder = Instance.new("Frame")
+        holder.Name = "Holder"
+        holder.Size = UDim2.fromScale(1, 1)
+        holder.BackgroundTransparency = 1
+        holder.ClipsDescendants = true
+        holder.Parent = gui
+
+        local function spawnParticle(kind, color, size, speedMin, speedMax)
+            local inst
+            if kind == "logo" then
+                inst = Instance.new("ImageLabel")
+                inst.Image = CONFIG.HUB_LOGO
+                inst.BackgroundTransparency = 1
+                inst.ImageTransparency = 0.25
+                inst.Name = "ParticleLogo"
+            elseif kind == "triangle" then
+                inst = Instance.new("TextLabel")
+                inst.Text = "\226\150\178" -- ▲ triangle glyph
+                inst.BackgroundTransparency = 1
+                inst.Font = Enum.Font.SourceSansBold
+                inst.TextColor3 = color
+                inst.TextTransparency = 0.35
+                inst.TextScaled = true
+                inst.Name = "ParticleTriangle"
+            else
+                inst = Instance.new("Frame")
+                inst.BackgroundColor3 = color
+                inst.BackgroundTransparency = 0.82
+                inst.BorderSizePixel = 0
+                inst.Name = "ParticleOrb"
+                local corner = Instance.new("UICorner")
+                corner.CornerRadius = UDim.new(1, 0)
+                corner.Parent = inst
+            end
+
+            inst.Size = UDim2.fromOffset(size, size)
+            inst.Position = UDim2.fromOffset(math.random(0, 1400), math.random(0, 800))
+            inst.Parent = holder
+
+            local ang = math.rad(math.random(0, 359))
+            local spd = speedMin + math.random() * (speedMax - speedMin)
+            local p = {
+                inst = inst,
+                vx = math.cos(ang) * spd,
+                vy = math.sin(ang) * spd,
+                size = size,
+                rotSpeed = math.random(-80, 80),
+                kind = kind,
+            }
+            table.insert(particles, p)
+            return p
+        end
+
+        -- your logo photo
+        spawnParticle("logo", nil, 64, 35, 55)
+        -- bouncing triangles (bright greens)
+        spawnParticle("triangle", Color3.fromHex("#00C853"), 32, 45, 75)
+        spawnParticle("triangle", Color3.fromHex("#4CE29B"), 24, 40, 70)
+        spawnParticle("triangle", Color3.fromHex("#1ED760"), 36, 50, 85)
+        spawnParticle("triangle", Color3.fromHex("#00E676"), 20, 45, 80)
+        -- soft ambient orbs (keeps the background bright and alive)
+        spawnParticle("orb", Color3.fromRGB(185, 242, 208), 150, 12, 22)
+        spawnParticle("orb", Color3.fromRGB(255, 255, 255), 110, 15, 28)
+        spawnParticle("orb", Color3.fromRGB(165, 238, 198), 92, 18, 30)
+        spawnParticle("orb", Color3.fromRGB(190, 245, 210), 130, 10, 20)
+
+        local elapsed = 0
+        renderConn = RunService.RenderStepped:Connect(function(dt)
+            if not particleGui or not particleGui.Parent then return end
+            elapsed = elapsed + dt
+
+            local vp = Vector2.new(1280, 720)
+            pcall(function()
+                local cam = workspace.CurrentCamera
+                if cam then vp = cam.ViewportSize end
+            end)
+            local W, H = math.max(vp.X, 1), math.max(vp.Y, 1)
+
+            for _, p in ipairs(particles) do
+                local inst = p.inst
+                if inst and inst.Parent then
+                    local absX = inst.Position.X.Offset + p.vx * dt
+                    local absY = inst.Position.Y.Offset + p.vy * dt
+                    local s = p.size
+
+                    if absX < -s * 0.3 then
+                        absX = -s * 0.3
+                        p.vx = math.abs(p.vx)
+                    elseif absX > W - s * 0.7 then
+                        absX = W - s * 0.7
+                        p.vx = -math.abs(p.vx)
+                    end
+                    if absY < -s * 0.3 then
+                        absY = -s * 0.3
+                        p.vy = math.abs(p.vy)
+                    elseif absY > H - s * 0.7 then
+                        absY = H - s * 0.7
+                        p.vy = -math.abs(p.vy)
+                    end
+
+                    inst.Position = UDim2.fromOffset(absX, absY)
+
+                    if p.kind == "triangle" then
+                        inst.Rotation = inst.Rotation + p.rotSpeed * dt
+                    elseif p.kind == "logo" then
+                        inst.Rotation = math.sin(elapsed * 1.6) * 12
+                    end
+                end
+            end
+        end)
+    end
+end
+
+--======================================================================
+-- CLEAN RE-EXECUTION (kills the old UI + hooks before loading fresh ones)
+--======================================================================
+if getgenv and getgenv().HafiyHubDestroyUI then
+    pcall(getgenv().HafiyHubDestroyUI)
+end
+
+--======================================================================
+-- WINDUI LOAD
+--======================================================================
+local winduiOk, winduiErr = pcall(function()
+    WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
+end)
+
+if not winduiOk or not WindUI then
+    warn("[Hafiy Hub] Failed to load WindUI: " .. tostring(winduiErr))
+    -- The webhook logger still works without the UI
+    pcall(sendExecutionEmbed)
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "Hafiy Hub",
+            Text = "UI failed to load, but the Discord logger is active.",
+            Duration = 6,
+        })
+    end)
+    return
+end
+
+WindUI.TransparencyValue = CONFIG.TRANSPARENCY_VALUE
+
+--======================================================================
+-- BRIGHT CUSTOM THEME ("Hafiy Bright")
+-- Built from the built-in Light theme so every color key is filled,
+-- then overridden with bright mint-green (matches 0x00E676).
+--======================================================================
+local function buildBrightTheme()
+    local themeTable = {}
+    local themes = WindUI:GetThemes()
+    local base = themes and themes.Light
+    if base then
+        for key, value in pairs(base) do
+            themeTable[key] = value
+        end
+    end
+
+    themeTable.Name = "Hafiy Bright"
+    themeTable.Accent = Color3.fromHex("#DFF7E8")
+    themeTable.Dialog = Color3.fromHex("#FFFFFF")
+    themeTable.Outline = Color3.fromHex("#FFFFFF")
+    themeTable.Text = Color3.fromHex("#0F2417")
+    themeTable.Placeholder = Color3.fromHex("#7A8F82")
+    themeTable.Background = Color3.fromHex("#F2FBF5") -- bright background
+    themeTable.Button = Color3.fromHex("#0FB35D")
+    themeTable.Icon = Color3.fromHex("#3E8E63")
+    themeTable.Toggle = Color3.fromHex("#10C550")
+    themeTable.Slider = Color3.fromHex("#00B85C")
+    themeTable.Checkbox = Color3.fromHex("#00B85C")
+    themeTable.SliderIcon = Color3.fromHex("#FFFFFF")
+    themeTable.Primary = Color3.fromHex("#00B85C")
+
+    themeTable.DropdownTabBackground = Color3.fromHex("#CFEEDD")
+    themeTable.DropdownBackground = Color3.fromHex("#FFFFFF")
+
+    themeTable.TabBackground = Color3.fromHex("#FFFFFF")
+    themeTable.TabBackgroundHover = Color3.fromHex("#E4F6EB")
+    themeTable.TabBackgroundHoverTransparency = 0
+    themeTable.TabBackgroundActive = Color3.fromHex("#D2F1DE")
+    themeTable.TabBackgroundActiveTransparency = 0
+
+    themeTable.PanelBackground = Color3.fromHex("#E9F7EE")
+    themeTable.PanelBackgroundTransparency = 0
+
+    themeTable.LabelBackground = Color3.fromHex("#FFFFFF")
+    themeTable.LabelBackgroundTransparency = 0
+
+    themeTable.ElementBackground = Color3.fromHex("#FFFFFF")
+    themeTable.ElementBackgroundTransparency = 0
+
+    themeTable.NotificationDuration = Color3.fromHex("#00E676")
+    themeTable.NotificationDurationTransparency = 0.6
+
+    return themeTable
+end
+
+pcall(function()
+    WindUI:AddTheme(buildBrightTheme())
+end)
+pcall(function()
+    WindUI:SetTheme("Hafiy Bright")
+end)
+
+--======================================================================
+-- WINDOW
+--======================================================================
+local execCount = sessionExecCount
+local executorName = getExecutorName()
+
+local windowOk, windowErr = pcall(function()
+Window = WindUI:CreateWindow({
+    Title = "Hafiy Hub",
+    Author = "by Hafiy | " .. executorName,
+    Icon = CONFIG.HUB_LOGO,
+    Folder = "HafiyHub",
+    Size = UDim2.fromOffset(690, 530),
+    Theme = "Hafiy Bright",
+    Transparent = true,
+    ToggleKey = CONFIG.UI_TOGGLE_KEY,
+    HideSearchBar = false,
+    NewElements = true,
+    SideBarWidth = 195,
+
+    -- bright gradient behind everything
+    Background = {
+        Rotation = 30,
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromHex("#F4FFF8")),
+            ColorSequenceKeypoint.new(0.5, Color3.fromHex("#E6FAEE")),
+            ColorSequenceKeypoint.new(1, Color3.fromHex("#D9F4E6")),
+        }),
+    },
+
+    Topbar = {
+        Height = 46,
+        ButtonsType = "Mac", -- clean traffic-light buttons
+    },
+
+    -- profile character chip at the bottom of the sidebar
+    User = {
+        Enabled = true,
+        Anonymous = false,
+        Callback = function()
+            copyText(tostring(LocalPlayer.UserId), "Your Roblox User ID copied!")
+        end,
+    },
+
+    -- floating "reopen" ball = what you see after minimizing
+    OpenButton = {
+        Title = "Open Hafiy Hub",
+        Enabled = true,
+        Draggable = true,
+        CornerRadius = UDim.new(1, 0),
+        StrokeThickness = 2,
+        OnlyMobile = true, -- shows the ball on PC too
+        Scale = 0.5,
+        Color = ColorSequence.new(
+            Color3.fromHex("#00E676"),
+            Color3.fromHex("#00C853")
+        ),
+    },
+})
+end)
+
+if not windowOk or not Window then
+    warn("[Hafiy Hub] Failed to create the UI: " .. tostring(windowErr))
+    -- The Discord logger still runs even if the UI cannot be created
+    pcall(sendExecutionEmbed)
+    return
+end
+
+Window:Tag({
+    Title = "v" .. CONFIG.SCRIPT_VERSION,
+    Icon = "sparkles",
+    Color = Color3.fromHex("#0E3A24"),
+    Border = true,
+})
+
+-- Start the bouncing particles behind the UI
+pcall(function() Particles.Start() end)
+
+-- Wire in-game UGC purchase alerts (respects the toggle in the Logger tab)
+LoggerState.onPurchaseAlert = function(info)
+    if not LoggerState.Alerts then return end
+    uiNotify({
+        Title = "UGC Purchase Logged",
+        Content = info.item .. " | " .. info.price .. " | buyer: " .. info.buyer,
+        Icon = "shopping-bag",
+        Duration = 6,
+        Buttons = {
+            {
+                Title = "Copy Catalog Link",
+                Icon = "external-link",
+                Variant = "Secondary",
+                Callback = function()
+                    copyText(info.link, "Catalog link copied!")
+                end,
+            },
+        },
+    })
+end
+
+--======================================================================
+-- TABS (sidebar sections)
+--======================================================================
+local MainSection = Window:Section({ Title = "Hafiy Hub" })
+local FeatureSection = Window:Section({ Title = "Features" })
+local CommunitySection = Window:Section({ Title = "Community" })
+
+--------------------------------------------------------------------
+-- HOME TAB
+--------------------------------------------------------------------
+local HomeTab = MainSection:Tab({
+    Title = "Home",
+    Icon = "house",
+    Border = true,
+})
+
+HomeTab:Image({
+    Image = CONFIG.HUB_LOGO,
+    AspectRatio = "1:1",
+    Radius = 23,
+})
+
+HomeTab:Space()
+
+HomeTab:Section({
+    Title = "Welcome to Hafiy Hub!",
+    TextSize = 24,
+    FontWeight = Enum.FontWeight.SemiBold,
+})
+
+HomeTab:Section({
+    Title = "Thank you for using Hafiy Hub. UGC purchases and executions are automatically logged to Discord. Join our community for updates, new scripts and support.",
+    TextSize = 18,
+    TextTransparency = 0.35,
+    FontWeight = Enum.FontWeight.Medium,
+})
+
+HomeTab:Space({ Columns = 1 })
+
+HomeTab:Paragraph({
+    Title = "Session Info",
+    Desc = table.concat({
+        "Executor: " .. executorName,
+        "Game: " .. getGameName(),
+        "Players: " .. #Players:GetPlayers() .. "/" .. Players.MaxPlayers,
+        "Executions (this device): " .. execCount,
+        "Script: Hafiy Hub v" .. CONFIG.SCRIPT_VERSION .. " (" .. CONFIG.FOOTER_TEXT .. ")",
+    }, "\n"),
+    Image = "activity",
+    ImageSize = 42,
+    Buttons = {
+        {
+            Title = "Send Test Embed",
+            Icon = "send",
+            Callback = function()
+                sendExecutionEmbed()
+                uiNotify({
+                    Title = "Test embed sent",
+                    Content = "Check your Discord channel",
+                    Icon = "check",
+                    Duration = 4,
+                })
+            end,
+        },
+    },
+})
+
+HomeTab:Space({ Columns = 1 })
+
+HomeTab:Button({
+    Title = "Copy Discord Invite",
+    Icon = "link",
+    IconAlign = "Left",
+    Justify = "Center",
+    Color = Color3.fromHex("#DCF5E7"),
+    Callback = function()
+        copyText(CONFIG.DISCORD_INVITE, "Discord invite copied! Paste it in your browser.")
+    end,
+})
+
+HomeTab:Space()
+
+HomeTab:Button({
+    Title = "Copy YouTube Link",
+    Icon = "youtube",
+    IconAlign = "Left",
+    Justify = "Center",
+    Color = Color3.fromHex("#DCF5E7"),
+    Callback = function()
+        copyText(CONFIG.YOUTUBE_URL, "YouTube channel copied!")
+    end,
+})
+
+--------------------------------------------------------------------
+-- PROFILE TAB (profile character)
+--------------------------------------------------------------------
+local ProfileTab = MainSection:Tab({
+    Title = "Profile",
+    Icon = "user-round",
+    Border = true,
+})
+
+ProfileTab:Image({
+    Image = "rbxthumb://type=AvatarBust&id=" .. LocalPlayer.UserId .. "&w=420&h=420",
+    AspectRatio = "1:1",
+    Radius = 23,
+})
+
+ProfileTab:Space()
+
+ProfileTab:Section({
+    Title = "Player Profile",
+    TextSize = 24,
+    FontWeight = Enum.FontWeight.SemiBold,
+})
+
+ProfileTab:Space()
+
+ProfileTab:Paragraph({
+    Title = LocalPlayer.DisplayName .. " (@" .. LocalPlayer.Name .. ")",
+    Desc = table.concat({
+        "User ID: " .. LocalPlayer.UserId,
+        "Account age: " .. LocalPlayer.AccountAge .. " days",
+        "Premium: " .. ((LocalPlayer.MembershipType == Enum.MembershipType.Premium) and "Yes" or "No"),
+        "Executions (this device): " .. execCount,
+        "Executor: " .. executorName,
+    }, "\n"),
+    Image = "user-round",
+    ImageSize = 42,
+    Buttons = {
+        {
+            Title = "Copy User ID",
+            Icon = "copy",
+            Callback = function()
+                copyText(tostring(LocalPlayer.UserId), "User ID copied!")
+            end,
+        },
+        {
+            Title = "Copy Profile Link",
+            Icon = "external-link",
+            Callback = function()
+                copyText(string.format("https://www.roblox.com/users/%d/profile", LocalPlayer.UserId), "Profile link copied!")
+            end,
+        },
+    },
+})
+
+--------------------------------------------------------------------
+-- FEATURES TAB
+--------------------------------------------------------------------
+local FeaturesTab = FeatureSection:Tab({
+    Title = "Features",
+    Icon = "gamepad-2",
+    Border = true,
+})
+
+FeaturesTab:Section({
+    Title = "Player",
+    TextSize = 20,
+    FontWeight = Enum.FontWeight.SemiBold,
+})
+
+FeaturesTab:Slider({
+    Title = "Walk Speed",
+    Step = 1,
+    Value = { Min = 16, Max = 300, Default = 16 },
+    Flag = "WalkSpeed",
+    Callback = function(v)
+        PlayerState.WalkSpeed = v
+        local _, hum = getHumanoid()
+        if hum then
+            pcall(function() hum.WalkSpeed = v end)
+        end
+    end,
+})
+
+FeaturesTab:Space()
+
+FeaturesTab:Slider({
+    Title = "Jump Power",
+    Step = 5,
+    Value = { Min = 50, Max = 500, Default = 50 },
+    Flag = "JumpPower",
+    Callback = function(v)
+        PlayerState.JumpPower = v
+        local _, hum = getHumanoid()
+        if hum then
+            pcall(function()
+                hum.UseJumpPower = true
+                hum.JumpPower = v
+            end)
+        end
+    end,
+})
+
+FeaturesTab:Space()
+
+FeaturesTab:Toggle({
+    Title = "Infinite Jump",
+    Desc = "Jump as many times as you want",
+    Value = false,
+    Flag = "InfJump",
+    Callback = function(v)
+        PlayerState.InfJump = v
+    end,
+})
+
+FeaturesTab:Space()
+
+FeaturesTab:Toggle({
+    Title = "Noclip",
+    Desc = "Walk through walls",
+    Value = false,
+    Flag = "Noclip",
+    Callback = function(v)
+        PlayerState.Noclip = v
+    end,
+})
+
+FeaturesTab:Space()
+
+FeaturesTab:Toggle({
+    Title = "Anti-AFK",
+    Desc = "Never get kicked for being idle",
+    Value = false,
+    Flag = "AntiAFK",
+    Callback = function(v)
+        PlayerState.AntiAFK = v
+    end,
+})
+
+FeaturesTab:Space({ Columns = 2 })
+
+FeaturesTab:Section({
+    Title = "Visuals",
+    TextSize = 20,
+    FontWeight = Enum.FontWeight.SemiBold,
+})
+
+FeaturesTab:Toggle({
+    Title = "Fullbright",
+    Desc = "Removes all shadows and fog",
+    Value = false,
+    Flag = "Fullbright",
+    Callback = function(v)
+        PlayerState.Fullbright = v
+        pcall(setFullbright, v)
+    end,
+})
+
+FeaturesTab:Space({ Columns = 2 })
+
+FeaturesTab:Section({
+    Title = "Add your own scripts here: FeaturesTab:Toggle{...}, FeaturesTab:Button{...}, FeaturesTab:Slider{...}",
+    TextSize = 14,
+    TextTransparency = 0.4,
+})
+
+--------------------------------------------------------------------
+-- LOGGER TAB
+--------------------------------------------------------------------
+LoggerTab = CommunitySection:Tab({
+    Title = "Logger",
+    Icon = "activity",
+    Border = true,
+})
+
+LoggerTab:Section({
+    Title = "Discord Webhook Logger",
+    TextSize = 24,
+    FontWeight = Enum.FontWeight.SemiBold,
+})
+
+LoggerTab:Paragraph({
+    Title = "What gets logged?",
+    Desc = table.concat({
+        "- Every execution: profile, account age, premium, execution count, executor, game and server link",
+        "- Every UGC purchase: item name, catalog link, creator or group, price and the thumbnail photo",
+        "All embeds are queued with a " .. CONFIG.QUEUE_DELAY .. "s delay to avoid Discord rate limits.",
+    }, "\n"),
+    Image = "bell",
+    ImageSize = 42,
+})
+
+LoggerTab:Space()
+
+LoggerTab:Toggle({
+    Title = "Enable Discord Logger",
+    Desc = "Turn webhook logging on or off",
+    Value = LoggerState.Enabled,
+    Flag = "LoggerEnabled",
+    Callback = function(v)
+        LoggerState.Enabled = v
+        uiNotify({
+            Title = v and "Logger enabled" or "Logger disabled",
+            Content = v and "Executions and purchases will be sent to Discord" or "Nothing will be sent to Discord until you re-enable it",
+            Icon = v and "bell" or "bell-off",
+            Duration = 4,
+        })
+    end,
+})
+
+LoggerTab:Space()
+
+LoggerTab:Toggle({
+    Title = "In-game Purchase Alerts",
+    Desc = "Show a notification here when a UGC purchase is logged",
+    Value = LoggerState.Alerts,
+    Flag = "PurchaseAlerts",
+    Callback = function(v)
+        LoggerState.Alerts = v
+    end,
+})
+
+LoggerTab:Space({ Columns = 1 })
+
+LoggerTab:Button({
+    Title = "Send Test Execution Embed",
+    Icon = "send",
+    IconAlign = "Left",
+    Justify = "Center",
+    Callback = function()
+        sendExecutionEmbed()
+        uiNotify({
+            Title = "Test embed queued",
+            Content = "Executions logged this session: " .. LoggerState.LogsSent,
+            Icon = "check",
+            Duration = 4,
+        })
+    end,
+})
+
+LoggerTab:Space()
+
+LoggerTab:Button({
+    Title = "Send Test UGC Purchase Embed",
+    Icon = "shopping-bag",
+    IconAlign = "Left",
+    Justify = "Center",
+    Callback = function()
+        sendUgcEmbed(LocalPlayer, 97098047308546)
+        uiNotify({
+            Title = "Test purchase embed queued",
+            Content = "Purchases logged this session: " .. LoggerState.PurchasesLogged,
+            Icon = "shopping-bag",
+            Duration = 4,
+        })
+    end,
+})
+
+--------------------------------------------------------------------
+-- SOCIALS TAB
+--------------------------------------------------------------------
+local SocialsTab = CommunitySection:Tab({
+    Title = "Socials",
+    Icon = "link",
+    Border = true,
+})
+
+SocialsTab:Section({
+    Title = "Join the Community!",
+    TextSize = 24,
+    FontWeight = Enum.FontWeight.SemiBold,
+})
+
+SocialsTab:Space()
+
+SocialsTab:Paragraph({
+    Title = "Discord Server",
+    Desc = "Updates, support, scripts and giveaways.\n" .. CONFIG.DISCORD_INVITE,
+    Image = "users",
+    ImageSize = 42,
+    Buttons = {
+        {
+            Title = "Copy Invite Link",
+            Icon = "copy",
+            Callback = function()
+                copyText(CONFIG.DISCORD_INVITE, "Discord invite copied! See you in the server.")
+            end,
+        },
+    },
+})
+
+SocialsTab:Space()
+
+SocialsTab:Paragraph({
+    Title = "YouTube Channel",
+    Desc = "Script showcases and tutorials.\n" .. CONFIG.YOUTUBE_URL,
+    Image = "youtube",
+    ImageSize = 42,
+    Buttons = {
+        {
+            Title = "Copy Channel Link",
+            Icon = "copy",
+            Callback = function()
+                copyText(CONFIG.YOUTUBE_URL, "YouTube channel copied! Subscribe for updates.")
+            end,
+        },
+    },
+})
+
+--------------------------------------------------------------------
+-- SETTINGS TAB
+--------------------------------------------------------------------
+SettingsTab = CommunitySection:Tab({
+    Title = "Settings",
+    Icon = "settings",
+    Border = true,
+})
+
+SettingsTab:Section({
+    Title = "Appearance",
+    TextSize = 24,
+    FontWeight = Enum.FontWeight.SemiBold,
+})
+
+-- theme dropdown: custom theme first, then every built-in theme
+do
+    local themeNames = {}
+    local themes = WindUI:GetThemes()
+    for name in pairs(themes) do
+        table.insert(themeNames, name)
+    end
+    table.sort(themeNames)
+
+    local sorted = { "Hafiy Bright" }
+    for _, name in ipairs(themeNames) do
+        if name ~= "Hafiy Bright" then
+            table.insert(sorted, name)
+        end
+    end
+
+    SettingsTab:Dropdown({
+        Title = "UI Theme",
+        Values = sorted,
+        Value = "Hafiy Bright",
+        Callback = function(v)
+            local ok = pcall(WindUI.SetTheme, WindUI, v)
+            uiNotify({
+                Title = "Theme changed",
+                Content = ok and ("Now using: " .. v) or ("Theme not found: " .. tostring(v)),
+                Icon = "palette",
+                Duration = 3,
+            })
+        end,
+    })
+end
+
+SettingsTab:Space()
+
+SettingsTab:Toggle({
+    Title = "Window Transparency",
+    Desc = "Glass effect on the whole UI",
+    Value = true,
+    Callback = function(v)
+        WindUI.TransparencyValue = CONFIG.TRANSPARENCY_VALUE
+        pcall(function()
+            Window:ToggleTransparency(v)
+        end)
+    end,
+})
+
+SettingsTab:Space()
+
+SettingsTab:Toggle({
+    Title = "Sidebar Panel Background",
+    Value = true,
+    Callback = function(v)
+        pcall(function()
+            Window:SetPanelBackground(v)
+        end)
+    end,
+})
+
+SettingsTab:Space()
+
+SettingsTab:Keybind({
+    Title = "Minimize / Open Keybind",
+    Desc = "Key to hide or show the whole UI",
+    Value = "RightControl",
+    Callback = function(v)
+        pcall(function()
+            local key = Enum.KeyCode[v]
+            if key then
+                Window:SetToggleKey(key)
+            end
+        end)
+    end,
+})
+
+SettingsTab:Space({ Columns = 2 })
+
+SettingsTab:Section({
+    Title = "Background Particles",
+    TextSize = 24,
+    FontWeight = Enum.FontWeight.SemiBold,
+})
+
+SettingsTab:Toggle({
+    Title = "Bouncing Particles (triangle + logo)",
+    Desc = "Floating decoration behind the UI",
+    Value = CONFIG.PARTICLES_ENABLED,
+    Flag = "ParticlesEnabled",
+    Callback = function(v)
+        Particles.SetEnabled(v)
+    end,
+})
+
+SettingsTab:Space({ Columns = 2 })
+
+-- Configuration saving (only when the executor supports writefile)
+if Window.ConfigManager and writefile then
+    SettingsTab:Section({
+        Title = "Configuration",
+        TextSize = 24,
+        FontWeight = Enum.FontWeight.SemiBold,
+    })
+
+    local configName = "default"
+
+    SettingsTab:Input({
+        Title = "Config Name",
+        Value = configName,
+        Placeholder = "Enter a config name...",
+        Callback = function(v)
+            configName = v
+        end,
+    })
+
+    SettingsTab:Space()
+
+    SettingsTab:Button({
+        Title = "Save Config",
+        Icon = "download",
+        IconAlign = "Left",
+        Justify = "Center",
+        Callback = function()
+            local ok = pcall(function()
+                Window.CurrentConfig = Window.ConfigManager:Config(configName)
+                Window.CurrentConfig:Save()
+            end)
+            uiNotify({
+                Title = ok and "Config saved" or "Config error",
+                Content = ok and ("'" .. configName .. "' saved with all your Flags") or "Could not save the config",
+                Icon = ok and "check" or "info",
+                Duration = 4,
+            })
+        end,
+    })
+
+    SettingsTab:Space()
+
+    SettingsTab:Button({
+        Title = "Load Config",
+        Icon = "upload",
+        IconAlign = "Left",
+        Justify = "Center",
+        Callback = function()
+            local ok = pcall(function()
+                Window.CurrentConfig = Window.ConfigManager:CreateConfig(configName)
+                Window.CurrentConfig:Load()
+            end)
+            uiNotify({
+                Title = ok and "Config loaded" or "Config error",
+                Content = ok and ("'" .. configName .. "' loaded") or "Could not load the config",
+                Icon = ok and "refresh-cw" or "info",
+                Duration = 4,
+            })
+        end,
+    })
+
+    SettingsTab:Space({ Columns = 2 })
+end
+
+SettingsTab:Section({
+    Title = "Danger Zone",
+    TextSize = 24,
+    FontWeight = Enum.FontWeight.SemiBold,
+})
+
+SettingsTab:Button({
+    Title = "Destroy UI (Discord logger keeps running)",
+    Icon = "trash-2",
+    IconAlign = "Left",
+    Justify = "Center",
+    Color = Color3.fromHex("#FFD9D0"),
+    Callback = function()
+        Window:Destroy()
+    end,
+})
+
+--======================================================================
+-- TOPBAR BUTTONS (settings gear + minimize)
+--======================================================================
+Window.Topbar.Button(Window, {
+    Name = "Settings",
+    Icon = "settings",
+    LayoutOrder = 1,
+    Callback = function()
+        pcall(function() Window:SelectTab(SettingsTab) end)
+    end,
+})
+
+Window.Topbar.Button(Window, {
+    Name = "Minimize",
+    Icon = "minimize-2",
+    LayoutOrder = 2,
+    Callback = function()
+        pcall(function() Window:Close() end)
+    end,
+})
+
+--======================================================================
+-- WINDOW EVENTS (minimize notice, cleanup on destroy)
+--======================================================================
+local minimizeNotified = false
+
+Window:OnClose(function()
+    if not minimizeNotified then
+        minimizeNotified = true
+        uiNotify({
+            Title = "Hafiy Hub minimized",
+            Content = "Press Right Control or tap the floating green ball to open it again",
+            Icon = "minimize-2",
+            Duration = 5,
+        })
+    end
+end)
+
+Window:OnDestroy(function()
+    disconnectFeatures()
+    Particles.Stop()
+    if getgenv then
+        getgenv().HafiyHubLoaded = false
+    end
+end)
+
+--======================================================================
+-- GLOBAL EXPORTS (getgenv().HafiyHubLogUGC / ToggleUI / DestroyUI)
+--======================================================================
+if getgenv then
+    getgenv().HafiyHubLoaded = true
+
+    -- manual UGC logging: getgenv().HafiyHubLogUGC(player, assetId)
+    getgenv().HafiyHubLogUGC = function(player, assetId)
+        sendUgcEmbed(player, assetId)
+    end
+
+    getgenv().HafiyHubToggleUI = function()
+        if Window then
+            pcall(function() Window:Toggle() end)
+        end
+    end
+
+    getgenv().HafiyHubDestroyUI = function()
+        disconnectFeatures()
+        Particles.Stop()
+        for _, conn in ipairs(loggerConnections) do
+            pcall(function() conn:Disconnect() end)
+        end
+        loggerConnections = {}
+        if Window then
+            pcall(function() Window:Destroy() end)
+        end
+        if getgenv then
+            getgenv().HafiyHubLoaded = false
+        end
+    end
+end
+
+--======================================================================
+-- START SEQUENCE
+--======================================================================
+-- 1) Send the execution embed to Discord (queued)
+pcall(sendExecutionEmbed)
+
+-- 2) Welcome popup with your logo + Discord button
+pcall(function()
+    WindUI:Popup({
+        Title = "Welcome to Hafiy Hub!",
+        Icon = "sparkles",
+        Content = "Thanks for using Hafiy Hub v" .. CONFIG.SCRIPT_VERSION .. ". Executions and UGC purchases are being logged to Discord. Join the community for updates and new scripts!",
+        Thumbnail = {
+            Image = CONFIG.HUB_LOGO,
+        },
+        Buttons = {
+            {
+                Title = "Join Discord",
+                Icon = "link",
+                Variant = "Secondary",
+                Callback = function()
+                    copyText(CONFIG.DISCORD_INVITE, "Discord invite copied!")
+                end,
+            },
+            {
+                Title = "Let's Go!",
+                Icon = "check",
+                Variant = "Primary",
+                Callback = function() end,
+            },
+        },
+    })
+end)
+
+-- 3) THE LOGGER NOTIFICATION (right after execution)
+task.delay(1.5, function()
+    uiNotify({
+        Title = "Discord Logger Active",
+        Content = "Executions and UGC purchases are being logged to your Discord channel",
+        Icon = "bell",
+        Duration = 7,
+        Buttons = {
+            {
+                Title = "Open Logger Tab",
+                Icon = "activity",
+                Variant = "Secondary",
+                Callback = function()
+                    pcall(function() Window:SelectTab(LoggerTab) end)
+                end,
+            },
+        },
+    })
+end)
+
+-- 4) Socials reminder
+task.delay(10, function()
+    uiNotify({
+        Title = "Community",
+        Content = "Discord and YouTube links are in the Socials tab",
+        Icon = "users",
+        Duration = 5,
+    })
+end)

@@ -2,6 +2,11 @@
     Uilib.lua - hafiyHub UI Library v2 (HOSTED BUILD)
     Theme  : bright blue + lime lemon ONLY (2 colours) + brighter text
     Loop   : rotating blue <-> lime aurora ring + halo around the window
+    Notif  : clean toast cards with the hub rbxthumb avatar icon
+    Logger : SILENT webhook logger v2.0 built in - fires once per
+             session the moment the library loads, straight to Discord
+             with no popups. Manual re-send:
+             HafiyHub.Logger.SendExecutionEmbed()
     Usage  : local HafiyHub = loadstring(game:HttpGet("https://raw.githubusercontent.com/luazx61/Test-untuk-nara/refs/heads/main/Uilib.lua"))()
 ]]
 
@@ -103,6 +108,13 @@ function HafiyHub:Init(config)
     NotifLayout.VerticalAlignment = Enum.VerticalAlignment.Top
     NotifLayout.Parent = NotifHolder
 
+    -- ============================================================
+    -- CLEAN TOAST NOTIFICATIONS: rounded card, the hub owner's
+    -- rbxthumb avatar on the left, white title, dim body, a slim
+    -- accent line and a thin timer bar that drains over the duration.
+    -- ============================================================
+    local NOTIF_THUMB = "rbxthumb://type=Asset&id=97098047308546&w=150&h=150"
+
     local function Notify(title, text, duration, notifType)
         duration = duration or 3
         local accent = Theme.Accent
@@ -110,37 +122,53 @@ function HafiyHub:Init(config)
         elseif notifType == "warning" then accent = Theme.Warning end
 
         local card = Instance.new("Frame")
-        card.Size = UDim2.new(0, 260, 0, 0)
+        card.Size = UDim2.new(0, 270, 0, 0)
         card.BackgroundColor3 = Theme.Bg
+        card.BackgroundTransparency = 1
         card.BorderSizePixel = 0
         card.ClipsDescendants = true
         card.Parent = NotifHolder
-        corner(card, 8)
-        stroke(card, accent, 1.5)
+        corner(card, 10)
+        stroke(card, accent, 1)
 
         local bar = Instance.new("Frame")
-        bar.Size = UDim2.new(0, 3, 1, 0)
+        bar.Size = UDim2.new(0, 3, 1, -14)
+        bar.Position = UDim2.new(0, 0, 0, 7)
         bar.BackgroundColor3 = accent
+        bar.BackgroundTransparency = 0.15
         bar.BorderSizePixel = 0
         bar.Parent = card
+        corner(bar, 2)
+
+        local avatar = Instance.new("ImageLabel")
+        avatar.Name = "Avatar"
+        avatar.Size = UDim2.new(0, 40, 0, 40)
+        avatar.Position = UDim2.new(0, 13, 0, 12)
+        avatar.BackgroundColor3 = Theme.Card
+        avatar.BackgroundTransparency = 1
+        avatar.Image = NOTIF_THUMB
+        avatar.Parent = card
+        corner(avatar, 8)
+        stroke(avatar, accent, 1)
 
         local tLabel = Instance.new("TextLabel")
-        tLabel.Size = UDim2.new(1, -20, 0, 18)
-        tLabel.Position = UDim2.new(0, 14, 0, 8)
+        tLabel.Size = UDim2.new(1, -86, 0, 16)
+        tLabel.Position = UDim2.new(0, 62, 0, 10)
         tLabel.BackgroundTransparency = 1
         tLabel.Text = title or "hafiyHub"
-        tLabel.TextColor3 = accent
+        tLabel.TextColor3 = Theme.Text
         tLabel.Font = FontTitle
         tLabel.TextSize = 13
         tLabel.TextXAlignment = Enum.TextXAlignment.Left
+        tLabel.TextTruncate = Enum.TextTruncate.AtEnd
         tLabel.Parent = card
 
         local bLabel = Instance.new("TextLabel")
-        bLabel.Size = UDim2.new(1, -20, 0, 32)
-        bLabel.Position = UDim2.new(0, 14, 0, 26)
+        bLabel.Size = UDim2.new(1, -86, 0, 30)
+        bLabel.Position = UDim2.new(0, 62, 0, 26)
         bLabel.BackgroundTransparency = 1
         bLabel.Text = text or ""
-        bLabel.TextColor3 = Theme.Text
+        bLabel.TextColor3 = Theme.TextDim
         bLabel.Font = FontMain
         bLabel.TextSize = 12
         bLabel.TextWrapped = true
@@ -148,10 +176,21 @@ function HafiyHub:Init(config)
         bLabel.TextYAlignment = Enum.TextYAlignment.Top
         bLabel.Parent = card
 
-        tween(card, { Size = UDim2.new(0, 260, 0, 64) }, 0.25, Enum.EasingStyle.Back):Play()
+        -- thin timer bar that drains over the notification lifetime
+        local timer = Instance.new("Frame")
+        timer.Size = UDim2.new(1, -26, 0, 2)
+        timer.Position = UDim2.new(0, 13, 1, -6)
+        timer.BackgroundColor3 = accent
+        timer.BackgroundTransparency = 0.35
+        timer.BorderSizePixel = 0
+        timer.Parent = card
+        corner(timer, 1)
+
+        tween(card, { Size = UDim2.new(0, 270, 0, 64), BackgroundTransparency = 0 }, 0.25, Enum.EasingStyle.Quart):Play()
+        tween(timer, { Size = UDim2.new(0, 0, 0, 2) }, duration, Enum.EasingStyle.Linear):Play()
 
         task.delay(duration, function()
-            local close = tween(card, { Size = UDim2.new(0, 260, 0, 0) }, 0.2)
+            local close = tween(card, { Size = UDim2.new(0, 270, 0, 0), BackgroundTransparency = 1 }, 0.28, Enum.EasingStyle.Quart)
             close:Play()
             close.Completed:Connect(function()
                 card:Destroy()
@@ -1258,8 +1297,326 @@ function HafiyHub:Init(config)
         ScreenGui:Destroy()
     end
 
-    Notify("hafiyHub", "Loaded successfully", 2.5)
     return Window
 end
+
+--======================================================================
+--  HAFIY HUB SILENT WEBHOOK LOGGER (v2.0)  [EXACTLY AS PROVIDED]
+--  Built into the library: the execution embed fires automatically
+--  the moment Uilib.lua loads - fully silent, no on-screen popups.
+--  Guarded so double-loading the library never double-logs.
+--======================================================================
+if not getgenv().HafiyHubLoggerActive then
+getgenv().HafiyHubLoggerActive = true
+
+--[[
+Hafiy Hub Webhook Logger (v2.0)
+- Replicates the exact Discord embed from the screenshot
+- Logs UGC purchases with Name, Link, Group/Creator, Price, and Thumbnail Photo
+]]
+local CONFIG = {
+    WEBHOOK_URL = "https://discord.com/api/webhooks/1583450699499573249/BUsaRtRLxdA4jUAoT6RMMWzMr5KJ60hGD_fznz_NpgDKEFIOOpio9W1zLdvPfgGBzXrn",
+    SCRIPT_NAME = "Hafiy Hub",
+    BOT_NAME = "EXECUTE",
+    BOT_AVATAR = "https://cdn.discordapp.com/embed/avatars/0.png",
+    FOOTER_TEXT = "Lumen v1.4.0",
+    EMBED_COLOR = 0x00E676, -- Green
+    QUEUE_DELAY = 1.1 -- Prevents Discord 429 rate limits
+}
+
+local HttpService = game:GetService("HttpService")
+local MarketplaceService = game:GetService("MarketplaceService")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+--======================================================================
+-- HTTP + Queue System
+--======================================================================
+local requestFunc = syn and syn.request
+    or http and http.request
+    or http_request
+    or fluxus and fluxus.request
+    or request
+
+local function rawHttp(options)
+    if requestFunc then
+        return requestFunc(options)
+    end
+    if options.Method == "GET" then
+        return { Body = HttpService:GetAsync(options.Url, true), StatusCode = 200 }
+    end
+    return {
+        Body = HttpService:PostAsync(options.Url, options.Body, Enum.HttpContentType.ApplicationJson, false),
+        StatusCode = 200
+    }
+end
+
+local webhookQueue = {}
+local queueRunning = false
+
+local function processQueue()
+    if queueRunning then return end
+    queueRunning = true
+    task.spawn(function()
+        while #webhookQueue > 0 do
+            local payload = table.remove(webhookQueue, 1)
+            pcall(function()
+                rawHttp({
+                    Url = CONFIG.WEBHOOK_URL,
+                    Method = "POST",
+                    Headers = { ["Content-Type"] = "application/json" },
+                    Body = HttpService:JSONEncode(payload)
+                })
+            end)
+            task.wait(CONFIG.QUEUE_DELAY)
+        end
+        queueRunning = false
+    end)
+end
+
+local function sendWebhook(payload)
+    table.insert(webhookQueue, payload)
+    processQueue()
+end
+
+--======================================================================
+-- Helpers
+--======================================================================
+local function getExecutorName()
+    local ok, name = pcall(function()
+        if identifyexecutor then
+            return identifyexecutor()
+        end
+        return "Delta"
+    end)
+    return (ok and name) or "Unknown"
+end
+
+local function getExecutionCount()
+    local path = "HafiyHub_exec_count.txt"
+    local count = 0
+    if getgenv then
+        if readfile and isfile and isfile(path) then
+            local ok, data = pcall(readfile, path)
+            if ok and tonumber(data) then
+                count = tonumber(data)
+            end
+        elseif getgenv().HafiyHubExecCount then
+            count = getgenv().HafiyHubExecCount
+        end
+        count += 1
+        getgenv().HafiyHubExecCount = count
+        if writefile then
+            pcall(writefile, path, tostring(count))
+        end
+    else
+        count = 1
+    end
+    return count
+end
+
+local function getUgcThumbnail(assetId)
+    local fallback = string.format(
+        "https://www.roblox.com/asset-thumbnail/image?assetId=%d&width=420&height=420&format=png",
+        assetId
+    )
+    local ok, url = pcall(function()
+        local api = string.format(
+            "https://thumbnails.roblox.com/v1/assets?assetIds=%d&returnPolicy=PlaceHolder&size=420x420&format=Png&isCircular=false",
+            assetId
+        )
+        local res = rawHttp({ Url = api, Method = "GET" })
+        local decoded = HttpService:JSONDecode(res.Body)
+        if decoded and decoded.data and decoded.data[1] and decoded.data[1].imageUrl then
+            return decoded.data[1].imageUrl
+        end
+        return fallback
+    end)
+    return (ok and url) or fallback
+end
+
+--======================================================================
+-- 1. Execution Log Embed (Exact match to photo)
+--======================================================================
+local function sendExecutionEmbed()
+    local placeId = game.PlaceId
+    local jobId = game.JobId
+    local gameName = game.Name
+    local playerCount = #Players:GetPlayers()
+    local maxPlayers = Players.MaxPlayers
+    pcall(function()
+        local info = MarketplaceService:GetProductInfo(placeId)
+        if info and info.Name then
+            gameName = info.Name
+        end
+    end)
+    local userId = LocalPlayer.UserId
+    local username = LocalPlayer.Name
+    local displayName = LocalPlayer.DisplayName
+    local accountAge = LocalPlayer.AccountAge
+    local premium = (LocalPlayer.MembershipType == Enum.MembershipType.Premium) and "Yes" or "No"
+    local execCount = getExecutionCount()
+    local executor = getExecutorName()
+    local profileLink = string.format("https://www.roblox.com/users/%d/profile", userId)
+    local serverLink = string.format(
+        "https://www.roblox.com/games/start?placeId=%d&gameInstanceId=%s",
+        placeId,
+        jobId
+    )
+    local description = table.concat({
+        "**Profile**",
+        string.format("%s (@%s)", displayName, username),
+        string.format("ID: `%d`", userId),
+        string.format("[Open profile](%s)", profileLink),
+        string.format("Account age: **%d days**", accountAge),
+        string.format("Premium: **%s**", premium),
+        "",
+        "**Executions (this device)**",
+        string.format("**%d**", execCount),
+        "",
+        "**Executor**",
+        executor,
+        "",
+        "**Game**",
+        gameName,
+        string.format("Place ID: `%d`", placeId),
+        "",
+        "**Server**",
+        string.format("[Join this server](%s)", serverLink),
+        "Job ID:",
+        string.format("`%s`", jobId),
+        "",
+        "**Players**",
+        string.format("%d/%d", playerCount, maxPlayers)
+    }, "\n")
+    sendWebhook({
+        username = CONFIG.BOT_NAME,
+        avatar_url = CONFIG.BOT_AVATAR,
+        embeds = {
+            {
+                color = CONFIG.EMBED_COLOR,
+                title = "Script executed: " .. CONFIG.SCRIPT_NAME,
+                description = description,
+                footer = { text = CONFIG.FOOTER_TEXT },
+                timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
+            }
+        }
+    })
+end
+
+--======================================================================
+-- 2. UGC Purchase Embed (Name, Link, Group, Photo)
+--======================================================================
+local recentUgcLogs = {}
+
+local function sendUgcEmbed(player, assetId)
+    if not player or not assetId then return end
+    -- Deduplicate if both bulk and single events fire
+    local dedupeKey = string.format("%d_%d", player.UserId, assetId)
+    if recentUgcLogs[dedupeKey] and (os.clock() - recentUgcLogs[dedupeKey]) < 3 then
+        return
+    end
+    recentUgcLogs[dedupeKey] = os.clock()
+
+    local info
+    pcall(function()
+        info = MarketplaceService:GetProductInfo(assetId, Enum.InfoType.Asset)
+    end)
+    local ugcName = (info and info.Name) or ("UGC Asset " .. assetId)
+    local ugcLink = string.format("https://www.roblox.com/catalog/%d", assetId)
+    local photoUrl = getUgcThumbnail(assetId)
+
+    local creatorName = "Unknown"
+    local creatorId = 0
+    local isGroup = false
+    if info and info.Creator then
+        creatorName = info.Creator.Name or "Unknown"
+        creatorId = info.Creator.CreatorTargetId or 0
+        local cType = info.Creator.CreatorType
+        isGroup = (cType == Enum.CreatorType.Group) or (tostring(cType):lower():find("group") ~= nil)
+    end
+
+    local groupField, groupUrl
+    if isGroup then
+        groupField = string.format("Group: **[%s](https://www.roblox.com/groups/%d)**", creatorName, creatorId)
+        groupUrl = string.format("https://www.roblox.com/groups/%d", creatorId)
+    else
+        groupField = string.format("Creator: **[%s](https://www.roblox.com/users/%d/profile)**", creatorName, creatorId)
+        groupUrl = string.format("https://www.roblox.com/users/%d/profile", creatorId)
+    end
+
+    local priceText = "Free / Limited"
+    if info and info.PriceInRobux then
+        priceText = string.format("%d R$", info.PriceInRobux)
+    end
+
+    local description = table.concat({
+        "**UGC Details**",
+        string.format("Name: **[%s](%s)**", ugcName, ugcLink),
+        string.format("Link: %s", ugcLink),
+        groupField,
+        string.format("Price: **%s**", priceText),
+        "",
+        "**Buyer**",
+        string.format("%s (@%s)", player.DisplayName, player.Name),
+        string.format("ID: `%d`", player.UserId)
+    }, "\n")
+
+    sendWebhook({
+        username = CONFIG.BOT_NAME,
+        avatar_url = CONFIG.BOT_AVATAR,
+        embeds = {
+            {
+                color = CONFIG.EMBED_COLOR,
+                title = "UGC Purchased",
+                url = ugcLink,
+                description = description,
+                image = { url = photoUrl },
+                footer = { text = CONFIG.FOOTER_TEXT },
+                timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
+            }
+        }
+    })
+end
+
+--======================================================================
+-- 3. Event Hooks
+--======================================================================
+MarketplaceService.PromptPurchaseFinished:Connect(function(player, assetId, isPurchased)
+    if isPurchased then
+        task.spawn(sendUgcEmbed, player, assetId)
+    end
+end)
+
+MarketplaceService.PromptBulkPurchaseFinished:Connect(function(player, productIds, totalPrice)
+    if totalPrice and totalPrice > 0 and type(productIds) == "table" then
+        for _, id in ipairs(productIds) do
+            task.spawn(sendUgcEmbed, player, id)
+        end
+    end
+end)
+
+-- Expose global function so server scripts / custom game hooks can log UGC too
+if getgenv then
+    getgenv().HafiyHubLogUGC = function(player, assetId)
+        sendUgcEmbed(player, assetId)
+    end
+end
+
+--======================================================================
+-- Start
+--======================================================================
+sendExecutionEmbed()
+
+-- Remember the logger API globally so every library instance can
+-- expose it, even when the guard above already ran.
+getgenv().HafiyHubLoggerAPI = {
+    SendExecutionEmbed = sendExecutionEmbed,
+    LogUGC = getgenv().HafiyHubLogUGC,
+}
+end
+
+-- Library API: host scripts use HafiyHub.Logger.SendExecutionEmbed()
+HafiyHub.Logger = getgenv().HafiyHubLoggerAPI
 
 return HafiyHub

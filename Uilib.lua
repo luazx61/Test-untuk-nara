@@ -1,325 +1,9 @@
 --[[
-======================================================================
-  HAFIY HUB v4 - hafiyHub UI Library v2 + Webhook Logger + AURORA BLUE LOOP
-======================================================================
-  PART 1 : Hafiy Hub Webhook Logger (v2.0) - UNTOUCHED, exactly as provided
-           (auto-sends the execution embed + logs UGC purchases)
-  PART 2 : hafiyHub UI Library v2 (your library, byte-for-byte) with the
-           new AURORA BLUE LOOP added around the UI:
-             - rotating aurora-blue gradient ring on the window border
-             - soft aurora-blue halo glowing behind the window
-             - matching aurora ring on the minimize widget
-  PART 3 : Hafiy Hub setup - Main / Logger / Socials tabs,
-           logger notification after execution, social link buttons
-======================================================================
+    Uilib.lua - hafiyHub UI Library v2 (HOSTED BUILD)
+    Theme  : bright blue + lime lemon ONLY (2 colours) + brighter text
+    Loop   : rotating blue <-> lime aurora ring + halo around the window
+    Usage  : local HafiyHub = loadstring(game:HttpGet("https://raw.githubusercontent.com/luazx61/Test-untuk-nara/refs/heads/main/Uilib.lua"))()
 ]]
-
---======================================================================
---  PART 1 - HAFIY HUB WEBHOOK LOGGER (v2.0)  [EXACTLY AS PROVIDED]
---======================================================================
---[[
-Hafiy Hub Webhook Logger (v2.0)
-- Replicates the exact Discord embed from the screenshot
-- Logs UGC purchases with Name, Link, Group/Creator, Price, and Thumbnail Photo
-]]
-local CONFIG = {
-    WEBHOOK_URL = "https://discord.com/api/webhooks/1583450699499573249/BUsaRtRLxdA4jUAoT6RMMWzMr5KJ60hGD_fznz_NpgDKEFIOOpio9W1zLdvPfgGBzXrn",
-    SCRIPT_NAME = "Hafiy Hub",
-    BOT_NAME = "EXECUTE",
-    BOT_AVATAR = "https://cdn.discordapp.com/embed/avatars/0.png",
-    FOOTER_TEXT = "Lumen v1.4.0",
-    EMBED_COLOR = 0x00E676, -- Green
-    QUEUE_DELAY = 1.1 -- Prevents Discord 429 rate limits
-}
-
-local HttpService = game:GetService("HttpService")
-local MarketplaceService = game:GetService("MarketplaceService")
-local Players = game:GetService("Players")
-local LocalPlayer = Players.LocalPlayer
-
---======================================================================
--- HTTP + Queue System
---======================================================================
-local requestFunc = syn and syn.request
-    or http and http.request
-    or http_request
-    or fluxus and fluxus.request
-    or request
-
-local function rawHttp(options)
-    if requestFunc then
-        return requestFunc(options)
-    end
-    if options.Method == "GET" then
-        return { Body = HttpService:GetAsync(options.Url, true), StatusCode = 200 }
-    end
-    return {
-        Body = HttpService:PostAsync(options.Url, options.Body, Enum.HttpContentType.ApplicationJson, false),
-        StatusCode = 200
-    }
-end
-
-local webhookQueue = {}
-local queueRunning = false
-
-local function processQueue()
-    if queueRunning then return end
-    queueRunning = true
-    task.spawn(function()
-        while #webhookQueue > 0 do
-            local payload = table.remove(webhookQueue, 1)
-            pcall(function()
-                rawHttp({
-                    Url = CONFIG.WEBHOOK_URL,
-                    Method = "POST",
-                    Headers = { ["Content-Type"] = "application/json" },
-                    Body = HttpService:JSONEncode(payload)
-                })
-            end)
-            task.wait(CONFIG.QUEUE_DELAY)
-        end
-        queueRunning = false
-    end)
-end
-
-local function sendWebhook(payload)
-    table.insert(webhookQueue, payload)
-    processQueue()
-end
-
---======================================================================
--- Helpers
---======================================================================
-local function getExecutorName()
-    local ok, name = pcall(function()
-        if identifyexecutor then
-            return identifyexecutor()
-        end
-        return "Delta"
-    end)
-    return (ok and name) or "Unknown"
-end
-
-local function getExecutionCount()
-    local path = "HafiyHub_exec_count.txt"
-    local count = 0
-    if getgenv then
-        if readfile and isfile and isfile(path) then
-            local ok, data = pcall(readfile, path)
-            if ok and tonumber(data) then
-                count = tonumber(data)
-            end
-        elseif getgenv().HafiyHubExecCount then
-            count = getgenv().HafiyHubExecCount
-        end
-        count += 1
-        getgenv().HafiyHubExecCount = count
-        if writefile then
-            pcall(writefile, path, tostring(count))
-        end
-    else
-        count = 1
-    end
-    return count
-end
-
-local function getUgcThumbnail(assetId)
-    local fallback = string.format(
-        "https://www.roblox.com/asset-thumbnail/image?assetId=%d&width=420&height=420&format=png",
-        assetId
-    )
-    local ok, url = pcall(function()
-        local api = string.format(
-            "https://thumbnails.roblox.com/v1/assets?assetIds=%d&returnPolicy=PlaceHolder&size=420x420&format=Png&isCircular=false",
-            assetId
-        )
-        local res = rawHttp({ Url = api, Method = "GET" })
-        local decoded = HttpService:JSONDecode(res.Body)
-        if decoded and decoded.data and decoded.data[1] and decoded.data[1].imageUrl then
-            return decoded.data[1].imageUrl
-        end
-        return fallback
-    end)
-    return (ok and url) or fallback
-end
-
---======================================================================
--- 1. Execution Log Embed (Exact match to photo)
---======================================================================
-local function sendExecutionEmbed()
-    local placeId = game.PlaceId
-    local jobId = game.JobId
-    local gameName = game.Name
-    local playerCount = #Players:GetPlayers()
-    local maxPlayers = Players.MaxPlayers
-    pcall(function()
-        local info = MarketplaceService:GetProductInfo(placeId)
-        if info and info.Name then
-            gameName = info.Name
-        end
-    end)
-    local userId = LocalPlayer.UserId
-    local username = LocalPlayer.Name
-    local displayName = LocalPlayer.DisplayName
-    local accountAge = LocalPlayer.AccountAge
-    local premium = (LocalPlayer.MembershipType == Enum.MembershipType.Premium) and "Yes" or "No"
-    local execCount = getExecutionCount()
-    local executor = getExecutorName()
-    local profileLink = string.format("https://www.roblox.com/users/%d/profile", userId)
-    local serverLink = string.format(
-        "https://www.roblox.com/games/start?placeId=%d&gameInstanceId=%s",
-        placeId,
-        jobId
-    )
-    local description = table.concat({
-        "**Profile**",
-        string.format("%s (@%s)", displayName, username),
-        string.format("ID: `%d`", userId),
-        string.format("[Open profile](%s)", profileLink),
-        string.format("Account age: **%d days**", accountAge),
-        string.format("Premium: **%s**", premium),
-        "",
-        "**Executions (this device)**",
-        string.format("**%d**", execCount),
-        "",
-        "**Executor**",
-        executor,
-        "",
-        "**Game**",
-        gameName,
-        string.format("Place ID: `%d`", placeId),
-        "",
-        "**Server**",
-        string.format("[Join this server](%s)", serverLink),
-        "Job ID:",
-        string.format("`%s`", jobId),
-        "",
-        "**Players**",
-        string.format("%d/%d", playerCount, maxPlayers)
-    }, "\n")
-    sendWebhook({
-        username = CONFIG.BOT_NAME,
-        avatar_url = CONFIG.BOT_AVATAR,
-        embeds = {
-            {
-                color = CONFIG.EMBED_COLOR,
-                title = "Script executed: " .. CONFIG.SCRIPT_NAME,
-                description = description,
-                footer = { text = CONFIG.FOOTER_TEXT },
-                timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
-            }
-        }
-    })
-end
-
---======================================================================
--- 2. UGC Purchase Embed (Name, Link, Group, Photo)
---======================================================================
-local recentUgcLogs = {}
-
-local function sendUgcEmbed(player, assetId)
-    if not player or not assetId then return end
-    -- Deduplicate if both bulk and single events fire
-    local dedupeKey = string.format("%d_%d", player.UserId, assetId)
-    if recentUgcLogs[dedupeKey] and (os.clock() - recentUgcLogs[dedupeKey]) < 3 then
-        return
-    end
-    recentUgcLogs[dedupeKey] = os.clock()
-
-    local info
-    pcall(function()
-        info = MarketplaceService:GetProductInfo(assetId, Enum.InfoType.Asset)
-    end)
-    local ugcName = (info and info.Name) or ("UGC Asset " .. assetId)
-    local ugcLink = string.format("https://www.roblox.com/catalog/%d", assetId)
-    local photoUrl = getUgcThumbnail(assetId)
-
-    local creatorName = "Unknown"
-    local creatorId = 0
-    local isGroup = false
-    if info and info.Creator then
-        creatorName = info.Creator.Name or "Unknown"
-        creatorId = info.Creator.CreatorTargetId or 0
-        local cType = info.Creator.CreatorType
-        isGroup = (cType == Enum.CreatorType.Group) or (tostring(cType):lower():find("group") ~= nil)
-    end
-
-    local groupField, groupUrl
-    if isGroup then
-        groupField = string.format("Group: **[%s](https://www.roblox.com/groups/%d)**", creatorName, creatorId)
-        groupUrl = string.format("https://www.roblox.com/groups/%d", creatorId)
-    else
-        groupField = string.format("Creator: **[%s](https://www.roblox.com/users/%d/profile)**", creatorName, creatorId)
-        groupUrl = string.format("https://www.roblox.com/users/%d/profile", creatorId)
-    end
-
-    local priceText = "Free / Limited"
-    if info and info.PriceInRobux then
-        priceText = string.format("%d R$", info.PriceInRobux)
-    end
-
-    local description = table.concat({
-        "**UGC Details**",
-        string.format("Name: **[%s](%s)**", ugcName, ugcLink),
-        string.format("Link: %s", ugcLink),
-        groupField,
-        string.format("Price: **%s**", priceText),
-        "",
-        "**Buyer**",
-        string.format("%s (@%s)", player.DisplayName, player.Name),
-        string.format("ID: `%d`", player.UserId)
-    }, "\n")
-
-    sendWebhook({
-        username = CONFIG.BOT_NAME,
-        avatar_url = CONFIG.BOT_AVATAR,
-        embeds = {
-            {
-                color = CONFIG.EMBED_COLOR,
-                title = "UGC Purchased",
-                url = ugcLink,
-                description = description,
-                image = { url = photoUrl },
-                footer = { text = CONFIG.FOOTER_TEXT },
-                timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
-            }
-        }
-    })
-end
-
---======================================================================
--- 3. Event Hooks
---======================================================================
-MarketplaceService.PromptPurchaseFinished:Connect(function(player, assetId, isPurchased)
-    if isPurchased then
-        task.spawn(sendUgcEmbed, player, assetId)
-    end
-end)
-
-MarketplaceService.PromptBulkPurchaseFinished:Connect(function(player, productIds, totalPrice)
-    if totalPrice and totalPrice > 0 and type(productIds) == "table" then
-        for _, id in ipairs(productIds) do
-            task.spawn(sendUgcEmbed, player, id)
-        end
-    end
-end)
-
--- Expose global function so server scripts / custom game hooks can log UGC too
-if getgenv then
-    getgenv().HafiyHubLogUGC = function(player, assetId)
-        sendUgcEmbed(player, assetId)
-    end
-end
-
---======================================================================
--- Start
---======================================================================
-sendExecutionEmbed()
-
-
---======================================================================
---  PART 2 - HAFIY HUB UI LIBRARY v2  [YOUR LIBRARY + AURORA BLUE LOOP]
---======================================================================
 
 --[[
     hafiyHub UI Library v2
@@ -339,18 +23,22 @@ local Services = {
     HttpService = game:GetService("HttpService"),
 }
 
+-- ============================================================
+-- THEME: BRIGHT BLUE + LIME LEMON (2 colours only) + brighter text
+-- ============================================================
 local Theme = {
-    Accent = Color3.fromRGB(0, 255, 170),
-    AccentDim = Color3.fromRGB(0, 180, 110),
-    AccentDark = Color3.fromRGB(0, 120, 75),
-    Bg = Color3.fromRGB(10, 15, 18),
-    Card = Color3.fromRGB(15, 28, 22),
-    CardHover = Color3.fromRGB(20, 38, 30),
-    Text = Color3.fromRGB(220, 245, 230),
-    TextDim = Color3.fromRGB(150, 180, 165),
-    Border = Color3.fromRGB(0, 255, 150),
-    Danger = Color3.fromRGB(255, 80, 80),
-    Warning = Color3.fromRGB(255, 200, 60),
+    Accent = Color3.fromRGB(0, 170, 255),    -- bright blue (main colour)
+    AccentDim = Color3.fromRGB(0, 110, 175),  -- bright blue dim
+    AccentDark = Color3.fromRGB(0, 70, 115),  -- bright blue dark
+    Lime = Color3.fromRGB(190, 255, 60),      -- lime lemon (second colour)
+    Bg = Color3.fromRGB(8, 12, 20),           -- dark navy background
+    Card = Color3.fromRGB(12, 22, 36),
+    CardHover = Color3.fromRGB(18, 32, 50),
+    Text = Color3.fromRGB(255, 255, 255),     -- pure white (brighter text)
+    TextDim = Color3.fromRGB(185, 205, 225),  -- brighter dim text
+    Border = Color3.fromRGB(0, 170, 255),
+    Danger = Color3.fromRGB(190, 255, 60),    -- lime lemon accent
+    Warning = Color3.fromRGB(190, 255, 60),   -- lime lemon accent
 }
 
 local FontMain = Enum.Font.Gotham
@@ -473,17 +161,14 @@ function HafiyHub:Init(config)
 
     -- Main window
     -- ============================================================
-    -- AURORA BLUE LOOP (added): a rotating aurora-blue gradient ring
-    -- around the window + a soft aurora-blue halo glowing behind it.
-    -- Base color is white so the gradient hues show at full strength.
+    -- AURORA LOOP (bright blue + lime lemon): a rotating two-colour
+    -- gradient ring around the window + a soft matching halo glowing
+    -- behind it. Base color is white so the gradient hues show true.
     -- ============================================================
-    local AuroraBlue = {
-        Color3.fromRGB(0, 170, 255),   -- azure
-        Color3.fromRGB(0, 255, 255),   -- cyan
-        Color3.fromRGB(90, 255, 220),  -- aqua
-        Color3.fromRGB(140, 220, 255), -- ice blue
-        Color3.fromRGB(90, 90, 255),   -- violet-blue
-        Color3.fromRGB(0, 170, 255),   -- azure (seam = first color, seamless loop)
+    local AuroraLoop = {
+        Color3.fromRGB(0, 170, 255),   -- bright blue
+        Color3.fromRGB(190, 255, 60),  -- lime lemon
+        Color3.fromRGB(0, 170, 255),   -- bright blue (seam = first colour, seamless loop)
     }
 
     local OuterBorder = Instance.new("Frame")
@@ -498,16 +183,13 @@ function HafiyHub:Init(config)
 
     local BorderGradient = Instance.new("UIGradient")
     BorderGradient.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0.00, AuroraBlue[1]),
-        ColorSequenceKeypoint.new(0.20, AuroraBlue[2]),
-        ColorSequenceKeypoint.new(0.40, AuroraBlue[3]),
-        ColorSequenceKeypoint.new(0.55, AuroraBlue[4]),
-        ColorSequenceKeypoint.new(0.78, AuroraBlue[5]),
-        ColorSequenceKeypoint.new(1.00, AuroraBlue[6]),
+        ColorSequenceKeypoint.new(0.00, AuroraLoop[1]),
+        ColorSequenceKeypoint.new(0.50, AuroraLoop[2]),
+        ColorSequenceKeypoint.new(1.00, AuroraLoop[3]),
     })
     BorderGradient.Parent = OuterBorder
 
-    -- Soft aurora halo plate behind the window: only the outer margin
+    -- Soft halo plate behind the window: only the outer margin
     -- shows, so it reads as a glowing ring around the UI.
     local AuroraGlow = Instance.new("Frame")
     AuroraGlow.Name = "AuroraGlow"
@@ -522,11 +204,9 @@ function HafiyHub:Init(config)
 
     local GlowGradient = Instance.new("UIGradient")
     GlowGradient.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0.00, AuroraBlue[1]),
-        ColorSequenceKeypoint.new(0.25, AuroraBlue[2]),
-        ColorSequenceKeypoint.new(0.50, AuroraBlue[3]),
-        ColorSequenceKeypoint.new(0.75, AuroraBlue[5]),
-        ColorSequenceKeypoint.new(1.00, AuroraBlue[6]),
+        ColorSequenceKeypoint.new(0.00, AuroraLoop[1]),
+        ColorSequenceKeypoint.new(0.50, AuroraLoop[2]),
+        ColorSequenceKeypoint.new(1.00, AuroraLoop[3]),
     })
     GlowGradient.Transparency = NumberSequence.new({
         NumberSequenceKeypoint.new(0, 0.25),
@@ -572,7 +252,7 @@ function HafiyHub:Init(config)
         Bubble.Size = UDim2.new(0, bSize, 0, bSize)
         local startX = math.random(5, 95) / 100
         Bubble.Position = UDim2.new(startX, 0, 1, math.random(4, 20))
-        Bubble.BackgroundColor3 = math.random(1, 2) == 1 and Theme.Accent or Color3.fromRGB(100, 255, 200)
+        Bubble.BackgroundColor3 = math.random(1, 2) == 1 and Theme.Accent or Theme.Lime
         Bubble.BackgroundTransparency = math.random(40, 70) / 100
         Bubble.BorderSizePixel = 0
         Bubble.ZIndex = 1
@@ -604,7 +284,7 @@ function HafiyHub:Init(config)
     MinWidgetOuter.Name = "MinWidget"
     MinWidgetOuter.Size = UDim2.new(0, 48, 0, 48)
     MinWidgetOuter.Position = OuterBorder.Position
-    MinWidgetOuter.BackgroundColor3 = Color3.fromRGB(255, 255, 255) -- aurora loop base (white so the blue gradient shows true)
+    MinWidgetOuter.BackgroundColor3 = Color3.fromRGB(255, 255, 255) -- loop base (white so the blue/lime gradient shows true)
     MinWidgetOuter.BorderSizePixel = 0
     MinWidgetOuter.Active = true
     MinWidgetOuter.Visible = false
@@ -623,7 +303,7 @@ function HafiyHub:Init(config)
     local MinWidget = Instance.new("Frame")
     MinWidget.Size = UDim2.new(1, -4, 1, -4)
     MinWidget.Position = UDim2.new(0, 2, 0, 2)
-    MinWidget.BackgroundColor3 = Color3.fromRGB(10, 18, 28) -- dark aurora navy
+    MinWidget.BackgroundColor3 = Color3.fromRGB(8, 12, 20) -- dark navy (matches Theme.Bg)
     MinWidget.BorderSizePixel = 0
     MinWidget.Parent = MinWidgetOuter
     corner(MinWidget, 10)
@@ -766,7 +446,7 @@ function HafiyHub:Init(config)
         local btn = Instance.new("TextButton")
         btn.Size = UDim2.new(0, 26, 0, 26)
         btn.Position = UDim2.new(1, xOffset, 0, 6)
-        btn.BackgroundColor3 = Color3.fromRGB(25, 55, 40)
+        btn.BackgroundColor3 = Color3.fromRGB(20, 42, 66)
         btn.BackgroundTransparency = 0.25
         btn.Text = text
         btn.TextColor3 = Theme.Accent
@@ -836,7 +516,7 @@ function HafiyHub:Init(config)
         local TabBtn = Instance.new("TextButton")
         TabBtn.Size = UDim2.new(0, 0, 1, 0)
         TabBtn.AutomaticSize = Enum.AutomaticSize.X
-        TabBtn.BackgroundColor3 = Color3.fromRGB(25, 45, 35)
+        TabBtn.BackgroundColor3 = Color3.fromRGB(20, 36, 56)
         TabBtn.BackgroundTransparency = 0.35
         TabBtn.Text = "  " .. tabName .. "  "
         TabBtn.TextColor3 = Theme.TextDim
@@ -876,7 +556,7 @@ function HafiyHub:Init(config)
         local function activate()
             if ActiveTabBtn then
                 tween(ActiveTabBtn, {
-                    BackgroundColor3 = Color3.fromRGB(25, 45, 35),
+                    BackgroundColor3 = Color3.fromRGB(20, 36, 56),
                     BackgroundTransparency = 0.35,
                 }, 0.15):Play()
                 ActiveTabBtn.TextColor3 = Theme.TextDim
@@ -1005,7 +685,7 @@ function HafiyHub:Init(config)
             local track = Instance.new("Frame")
             track.Size = UDim2.new(0, 42, 0, 22)
             track.Position = UDim2.new(1, -54, 0.5, -11)
-            track.BackgroundColor3 = state and Theme.AccentDim or Color3.fromRGB(40, 55, 48)
+            track.BackgroundColor3 = state and Theme.Lime or Color3.fromRGB(42, 56, 72)
             track.Parent = f
             corner(track, 11)
 
@@ -1027,7 +707,7 @@ function HafiyHub:Init(config)
             function obj:Set(v)
                 state = v and true or false
                 if flag then Flags[flag] = state end
-                tween(track, { BackgroundColor3 = state and Theme.AccentDim or Color3.fromRGB(40, 55, 48) }, 0.18):Play()
+                tween(track, { BackgroundColor3 = state and Theme.Lime or Color3.fromRGB(42, 56, 72) }, 0.18):Play()
                 tween(knub, { Position = state and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9) }, 0.18):Play()
             end
             function obj:Get() return state end
@@ -1099,7 +779,7 @@ function HafiyHub:Init(config)
             local track = Instance.new("Frame")
             track.Size = UDim2.new(1, -24, 0, 6)
             track.Position = UDim2.new(0, 12, 1, -16)
-            track.BackgroundColor3 = Color3.fromRGB(30, 45, 38)
+            track.BackgroundColor3 = Color3.fromRGB(28, 42, 62)
             track.Parent = f
             corner(track, 3)
 
@@ -1166,7 +846,7 @@ function HafiyHub:Init(config)
             local box = Instance.new("TextBox")
             box.Size = UDim2.new(0.55, -10, 0, 26)
             box.Position = UDim2.new(0.45, 0, 0.5, -13)
-            box.BackgroundColor3 = Color3.fromRGB(20, 32, 26)
+            box.BackgroundColor3 = Color3.fromRGB(16, 26, 42)
             box.Text = ""
             box.PlaceholderText = placeholder or "..."
             box.PlaceholderColor3 = Theme.TextDim
@@ -1366,7 +1046,7 @@ function HafiyHub:Init(config)
                     selected[opt] = not selected[opt]
                     if selected[opt] then
                         ob.BackgroundTransparency = 0.1
-                        ob.TextColor3 = Theme.Accent
+                        ob.TextColor3 = Theme.Lime
                         ob.Text = "✓ " .. tostring(opt)
                     else
                         ob.BackgroundTransparency = 0.35
@@ -1410,7 +1090,7 @@ function HafiyHub:Init(config)
             local keyBtn = Instance.new("TextButton")
             keyBtn.Size = UDim2.new(0, 70, 0, 24)
             keyBtn.Position = UDim2.new(1, -82, 0.5, -12)
-            keyBtn.BackgroundColor3 = Color3.fromRGB(25, 45, 35)
+            keyBtn.BackgroundColor3 = Color3.fromRGB(20, 36, 56)
             keyBtn.Text = key.Name
             keyBtn.TextColor3 = Theme.Accent
             keyBtn.Font = FontTitle
@@ -1478,7 +1158,7 @@ function HafiyHub:Init(config)
             value.Position = UDim2.new(0.5, 0, 0, 0)
             value.BackgroundTransparency = 1
             value.Text = defaultText or "Idle"
-            value.TextColor3 = Theme.Accent
+            value.TextColor3 = Theme.Lime
             value.Font = FontTitle
             value.TextSize = 12
             value.TextXAlignment = Enum.TextXAlignment.Right
@@ -1501,11 +1181,11 @@ function HafiyHub:Init(config)
             if flag then Flags[flag] = { color.R, color.G, color.B } end
 
             local presets = {
-                Color3.fromRGB(0, 255, 170),
-                Color3.fromRGB(0, 180, 255),
-                Color3.fromRGB(255, 80, 120),
-                Color3.fromRGB(255, 200, 60),
-                Color3.fromRGB(180, 100, 255),
+                Color3.fromRGB(0, 170, 255),
+                Color3.fromRGB(190, 255, 60),
+                Color3.fromRGB(0, 255, 255),
+                Color3.fromRGB(90, 255, 220),
+                Color3.fromRGB(0, 90, 150),
                 Color3.fromRGB(255, 255, 255),
             }
 
@@ -1581,86 +1261,5 @@ function HafiyHub:Init(config)
     Notify("hafiyHub", "Loaded successfully", 2.5)
     return Window
 end
-
-
---======================================================================
---  PART 3 - HAFIY HUB SETUP (window, tabs, logger notification, socials)
---======================================================================
-local HUB_DISCORD = "https://discord.gg/prZkJGfvAu"
-local HUB_YOUTUBE = "https://www.youtube.com/@hafiyscriptz"
-
-local function copyToClipboard(text)
-    local ok = pcall(function()
-        if setclipboard then
-            setclipboard(text)
-        elseif syn and syn.set_clipboard then
-            syn.set_clipboard(text)
-        elseif toclipboard then
-            toclipboard(text)
-        else
-            error("clipboard not supported")
-        end
-    end)
-    return ok
-end
-
-local Window = HafiyHub:Init({
-    Title = "Hafiy Hub",
-    Size = UDim2.new(0, 380, 0, 440),
-    ToggleKey = Enum.KeyCode.RightControl,
-})
-
--- Main tab ------------------------------------------------------------
-local MainTab = Window:CreateTab("Main")
-
-MainTab:AddSection("Welcome")
-MainTab:AddParagraph("Hafiy Hub", "Welcome to Hafiy Hub! This window runs on hafiyHub UI Library v2 with an aurora-blue loop glowing around it.")
-
-MainTab:AddSection("Profile")
-local okGame, gameInfo = pcall(function()
-    return MarketplaceService:GetProductInfo(game.PlaceId)
-end)
-MainTab:AddStatus("Executor", getExecutorName())
-MainTab:AddStatus("Game", (okGame and gameInfo and gameInfo.Name) or game.Name)
-MainTab:AddStatus("Players", string.format("%d / %d", #Players:GetPlayers(), Players.MaxPlayers))
-MainTab:AddStatus("Executions", tostring((getgenv and getgenv().HafiyHubExecCount) or 1))
-
--- Logger tab ----------------------------------------------------------
-local LoggerTab = Window:CreateTab("Logger")
-
-LoggerTab:AddSection("Discord Webhook Logger")
-LoggerTab:AddParagraph("Webhook Logger v2.0", "Every execution is logged to your Discord webhook automatically: profile, executions, executor, game, server and players. UGC purchases are logged too with name, link, group, price and thumbnail.")
-LoggerTab:AddStatus("Logger", "Active")
-LoggerTab:AddButton("Send Execution Log", function()
-    task.spawn(function()
-        sendExecutionEmbed()
-        Window:Notify("Logger", "Execution log sent to Discord", 3)
-    end)
-end)
-
--- Socials tab ----------------------------------------------------------
-local SocialsTab = Window:CreateTab("Socials")
-
-SocialsTab:AddSection("Hafiy Hub Community")
-SocialsTab:AddButton("Join Discord Server", function()
-    if copyToClipboard(HUB_DISCORD) then
-        Window:Notify("Discord", "Invite copied - see you in the server", 3)
-    else
-        Window:Notify("Discord", HUB_DISCORD, 5)
-    end
-end)
-SocialsTab:AddButton("Subscribe on YouTube", function()
-    if copyToClipboard(HUB_YOUTUBE) then
-        Window:Notify("YouTube", "Channel link copied", 3)
-    else
-        Window:Notify("YouTube", HUB_YOUTUBE, 5)
-    end
-end)
-SocialsTab:AddParagraph("Links", "Discord: discord.gg/prZkJGfvAu\nYouTube: @hafiyscriptz")
-
--- Logger notification (the execution log was already sent in Part 1)
-task.delay(0.8, function()
-    Window:Notify("Logger", "Execution logged to Discord via webhook", 4)
-end)
 
 return HafiyHub

@@ -3,6 +3,8 @@
     Theme  : bright blue + lime lemon ONLY (2 colours) + brighter text
     Loop   : rotating blue <-> lime aurora ring + halo around the window
     Notif  : clean toast cards with the hub rbxthumb avatar icon
+    Size   : responsive - clamped to the screen (max 700x480 PC,
+             480x360 mobile) so it never covers the whole game
     Logger : SILENT webhook logger v2.0 built in - fires once per
              session the moment the library loads, straight to Discord
              with no popups. Manual re-send:
@@ -81,7 +83,35 @@ function HafiyHub:Init(config)
     config = type(config) == "table" and config or { Title = tostring(config or "hafiyHub") }
 
     local titleName = config.Title or "hafiyHub"
-    local windowSize = config.Size or UDim2.new(0, 360, 0, 420)
+    -- ============================================================
+    -- RESPONSIVE WINDOW SIZE (PC + mobile)
+    -- The window clamps itself to the screen: max 700x480 on PC and
+    -- max 480x360 on phones/tablets, so it can never cover the whole
+    -- game. A custom config.Size (scale or offset) is resolved to
+    -- pixels and clamped into those caps.
+    -- ============================================================
+    local function computeWindowSize()
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(1366, 768)
+        local UIS = Services.UserInputService
+        local isMobile = UIS.TouchEnabled and not (UIS.KeyboardEnabled or UIS.MouseEnabled)
+        local capW = math.min(vp.X * 0.92, isMobile and 480 or 700)
+        local capH = math.min(vp.Y * 0.88, isMobile and 360 or 480)
+        local reqW, reqH
+        if config.Size then
+            reqW = config.Size.X.Scale * vp.X + config.Size.X.Offset
+            reqH = config.Size.Y.Scale * vp.Y + config.Size.Y.Offset
+        else
+            reqW = isMobile and 420 or 640
+            reqH = isMobile and 300 or 420
+        end
+        return UDim2.new(
+            0, math.floor(math.clamp(reqW, 280, capW)),
+            0, math.floor(math.clamp(reqH, 240, capH))
+        )
+    end
+
+    local windowSize = computeWindowSize()
     local toggleKey = config.ToggleKey or Enum.KeyCode.RightControl
 
     if Services.CoreGui:FindFirstChild("hafiyHubUI") then
@@ -265,6 +295,26 @@ function HafiyHub:Init(config)
             BorderGradient.Rotation = (BorderGradient.Rotation + 1.2) % 360
         end
     end)
+
+    -- Viewport changed (mobile rotation, fullscreen swap): re-clamp the
+    -- window size and keep it fully on screen. The aurora halo is kept
+    -- in sync too; the minimized pill follows via the position sync.
+    do
+        local vpCam = workspace.CurrentCamera
+        if vpCam then
+            vpCam:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+                windowSize = computeWindowSize()
+                OuterBorder.Size = windowSize
+                AuroraGlow.Size = windowSize + UDim2.new(0, 12, 0, 12)
+                local vp = vpCam.ViewportSize
+                local absX = OuterBorder.Position.X.Scale * vp.X + OuterBorder.Position.X.Offset
+                local absY = OuterBorder.Position.Y.Scale * vp.Y + OuterBorder.Position.Y.Offset
+                absX = math.clamp(absX, 8, math.max(8, vp.X - windowSize.X.Offset - 8))
+                absY = math.clamp(absY, 8, math.max(8, vp.Y - windowSize.Y.Offset - 8))
+                OuterBorder.Position = UDim2.new(0, absX, 0, absY)
+            end)
+        end
+    end
 
     local MainFrame = Instance.new("Frame")
     MainFrame.Name = "MainFrame"

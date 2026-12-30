@@ -3,8 +3,24 @@
     Theme  : bright blue + lime lemon ONLY (2 colours) + brighter text
     Loop   : rotating blue <-> lime aurora ring + halo around the window
     Notif  : clean toast cards with the hub rbxthumb avatar icon
-    Size   : responsive - clamped to the screen (max 700x480 PC,
-             480x360 mobile) so it never covers the whole game
+    Size   : SMALLER + responsive - defaults 560x400 PC / 380x280
+             mobile, always clamped to the screen (700x480 PC cap,
+             480x360 mobile cap)
+    Toggle : RightControl on PC - on touch devices a small draggable
+             "H" bubble toggles the hub (Window:Toggle() also works)
+    Songs  : dropdowns scroll + UpdateOptions() for live filtering
+    Slider : click the value readout to type an exact number
+    Icons  : WINDUI icon pack (lucide) - name-based icons on tabs,
+             sections, toggles and buttons + HafiyHub.Icon(name,
+             size, color, parent) for your own UI (201 icons baked in)
+    Config : Window:SaveConfig / LoadConfig / GetConfigs persist
+             flagged elements (writefile) + AutoSaveConfig. LoadConfig
+             fires the element callbacks, so restores actually work
+    Unload : FULL teardown on X / Window:Destroy() / re-execution -
+             every tracked connection + the mobile bubble are removed
+             (getgenv().HafiyHubTeardown), pending autosave flushed
+    Rebind : Window:SetToggleKey(Enum.KeyCode.F) swaps the hotkey
+             live + Window:GetToggleKey() / Window:IsOpen()
     Logger : SILENT webhook logger v2.0 built in - fires once per
              session the moment the library loads, straight to Discord
              with no popups. Manual re-send:
@@ -75,6 +91,254 @@ local function stroke(parent, color, thickness)
     return s
 end
 
+-- ============================================================
+-- WINDUI ICONS: lucide icon pack (same names + assets WindUI
+-- uses). Curated subset baked in so the lib stays light and
+-- needs no extra HttpGet; unknown names draw nothing.
+-- ============================================================
+local IconAssets = {
+    ["activity"] = "rbxassetid://94212016861936",
+    ["arrow-down"] = "rbxassetid://98764963621439",
+    ["arrow-left"] = "rbxassetid://102531941843733",
+    ["arrow-right"] = "rbxassetid://113692007244654",
+    ["arrow-up"] = "rbxassetid://89282378235317",
+    ["at-sign"] = "rbxassetid://79059152889146",
+    ["audio-lines"] = "rbxassetid://70930641819242",
+    ["badge-check"] = "rbxassetid://76078495178149",
+    ["ban"] = "rbxassetid://90767043015246",
+    ["banknote"] = "rbxassetid://104840231536668",
+    ["battery"] = "rbxassetid://70765800346189",
+    ["battery-full"] = "rbxassetid://70906718268972",
+    ["bell"] = "rbxassetid://97392696311902",
+    ["bell-off"] = "rbxassetid://78560046118930",
+    ["bell-ring"] = "rbxassetid://94612128913941",
+    ["bluetooth"] = "rbxassetid://90506573139443",
+    ["book"] = "rbxassetid://125383279695672",
+    ["book-open"] = "rbxassetid://129845326810392",
+    ["bookmark"] = "rbxassetid://121093149326239",
+    ["box"] = "rbxassetid://101768155599700",
+    ["brush"] = "rbxassetid://127035535799640",
+    ["bug"] = "rbxassetid://83626408925438",
+    ["cake"] = "rbxassetid://103131590503275",
+    ["calculator"] = "rbxassetid://74915716529646",
+    ["calendar"] = "rbxassetid://114792700814035",
+    ["camera"] = "rbxassetid://79950339943067",
+    ["candy"] = "rbxassetid://107812129154678",
+    ["chart-column"] = "rbxassetid://97915995538580",
+    ["chart-line"] = "rbxassetid://101833156055618",
+    ["chart-pie"] = "rbxassetid://113412261630136",
+    ["check"] = "rbxassetid://93898873302694",
+    ["chevron-down"] = "rbxassetid://134243273101015",
+    ["chevron-left"] = "rbxassetid://73780377692148",
+    ["chevron-right"] = "rbxassetid://92473583511724",
+    ["chevron-up"] = "rbxassetid://122444883127455",
+    ["circle-alert"] = "rbxassetid://83898160590116",
+    ["circle-check"] = "rbxassetid://85262178816537",
+    ["circle-check-big"] = "rbxassetid://93202927221730",
+    ["circle-dot"] = "rbxassetid://82947033619201",
+    ["circle-play"] = "rbxassetid://120408917249739",
+    ["clock"] = "rbxassetid://121808839832144",
+    ["cloud"] = "rbxassetid://121226497050352",
+    ["cloud-rain"] = "rbxassetid://105547081967408",
+    ["code"] = "rbxassetid://107380207681249",
+    ["coins"] = "rbxassetid://116510979641930",
+    ["compass"] = "rbxassetid://115123411028382",
+    ["cookie"] = "rbxassetid://73159504540002",
+    ["copy"] = "rbxassetid://78979572434545",
+    ["cpu"] = "rbxassetid://77549309870247",
+    ["credit-card"] = "rbxassetid://99163352872346",
+    ["crosshair"] = "rbxassetid://134242818164054",
+    ["crown"] = "rbxassetid://127843403295538",
+    ["database"] = "rbxassetid://126791525623846",
+    ["disc"] = "rbxassetid://101908120120777",
+    ["disc-3"] = "rbxassetid://135470554736048",
+    ["dollar-sign"] = "rbxassetid://127320961224019",
+    ["download"] = "rbxassetid://134814648082393",
+    ["ellipsis"] = "rbxassetid://140019550645825",
+    ["ellipsis-vertical"] = "rbxassetid://117978708573781",
+    ["external-link"] = "rbxassetid://129331830773832",
+    ["eye"] = "rbxassetid://100033680381365",
+    ["eye-off"] = "rbxassetid://135928786788378",
+    ["fast-forward"] = "rbxassetid://121615540167909",
+    ["file"] = "rbxassetid://74748492079329",
+    ["file-text"] = "rbxassetid://90496405707281",
+    ["film"] = "rbxassetid://120978945609706",
+    ["fingerprint"] = "rbxassetid://112173305232811",
+    ["flame"] = "rbxassetid://98218034436456",
+    ["folder"] = "rbxassetid://80846616596607",
+    ["folder-open"] = "rbxassetid://76018996254888",
+    ["funnel"] = "rbxassetid://108829540827529",
+    ["gamepad-2"] = "rbxassetid://92483947987410",
+    ["gauge"] = "rbxassetid://110273524101447",
+    ["gem"] = "rbxassetid://112904952151156",
+    ["gift"] = "rbxassetid://109855212076373",
+    ["globe"] = "rbxassetid://114238209622913",
+    ["graduation-cap"] = "rbxassetid://93771896340220",
+    ["grid-3x3"] = "rbxassetid://70419024781206",
+    ["hammer"] = "rbxassetid://83545120140895",
+    ["hand"] = "rbxassetid://130703864968637",
+    ["handshake"] = "rbxassetid://78442115255814",
+    ["hard-drive"] = "rbxassetid://88183305858463",
+    ["hash"] = "rbxassetid://82890331678520",
+    ["headphones"] = "rbxassetid://118833729589183",
+    ["heart"] = "rbxassetid://116559368303288",
+    ["history"] = "rbxassetid://123980022019922",
+    ["hourglass"] = "rbxassetid://86160434939203",
+    ["house"] = "rbxassetid://98755624629571",
+    ["image"] = "rbxassetid://112751259236831",
+    ["info"] = "rbxassetid://124560466474914",
+    ["joystick"] = "rbxassetid://99416790224739",
+    ["key"] = "rbxassetid://96510194465420",
+    ["keyboard"] = "rbxassetid://121474456068237",
+    ["layers"] = "rbxassetid://81973586053257",
+    ["layout-dashboard"] = "rbxassetid://139929981863901",
+    ["layout-grid"] = "rbxassetid://81344910161871",
+    ["lightbulb"] = "rbxassetid://103871245626488",
+    ["link"] = "rbxassetid://131607023382430",
+    ["list"] = "rbxassetid://113179976918783",
+    ["list-filter"] = "rbxassetid://103321376129527",
+    ["list-music"] = "rbxassetid://126380635781840",
+    ["lock"] = "rbxassetid://134724289526879",
+    ["log-in"] = "rbxassetid://103768533135201",
+    ["log-out"] = "rbxassetid://84895399304975",
+    ["lollipop"] = "rbxassetid://84681611583044",
+    ["mail"] = "rbxassetid://103945161245599",
+    ["map-pin"] = "rbxassetid://84279202219901",
+    ["maximize-2"] = "rbxassetid://73085922906397",
+    ["menu"] = "rbxassetid://77021539815611",
+    ["message-circle"] = "rbxassetid://127255077587058",
+    ["message-square"] = "rbxassetid://83881670383280",
+    ["mic"] = "rbxassetid://89640799126523",
+    ["mic-off"] = "rbxassetid://82123034444822",
+    ["minimize-2"] = "rbxassetid://116269596042539",
+    ["minus"] = "rbxassetid://118026365011536",
+    ["monitor"] = "rbxassetid://72664649203050",
+    ["monitor-play"] = "rbxassetid://133018824306217",
+    ["moon"] = "rbxassetid://83380517901735",
+    ["mouse"] = "rbxassetid://73096068864710",
+    ["move"] = "rbxassetid://116138709011735",
+    ["music"] = "rbxassetid://113343203848535",
+    ["octagon-alert"] = "rbxassetid://140438367956051",
+    ["package"] = "rbxassetid://97261141732706",
+    ["paintbrush"] = "rbxassetid://125572663700289",
+    ["palette"] = "rbxassetid://86350350950064",
+    ["pause"] = "rbxassetid://74873705394436",
+    ["pen"] = "rbxassetid://72037878096321",
+    ["pencil"] = "rbxassetid://137986121120732",
+    ["percent"] = "rbxassetid://130155041032013",
+    ["phone"] = "rbxassetid://128804946640049",
+    ["pizza"] = "rbxassetid://126964453193501",
+    ["play"] = "rbxassetid://135609604299893",
+    ["plus"] = "rbxassetid://111774323017047",
+    ["power"] = "rbxassetid://96479131758775",
+    ["puzzle"] = "rbxassetid://136837798892463",
+    ["qr-code"] = "rbxassetid://105329945723350",
+    ["radio"] = "rbxassetid://85611589536956",
+    ["refresh-ccw"] = "rbxassetid://117913330389477",
+    ["refresh-cw"] = "rbxassetid://138133190015277",
+    ["repeat"] = "rbxassetid://121886242955173",
+    ["repeat-1"] = "rbxassetid://130144534857095",
+    ["reply"] = "rbxassetid://109788633497028",
+    ["rewind"] = "rbxassetid://95205297521988",
+    ["rocket"] = "rbxassetid://87412317685854",
+    ["rotate-ccw"] = "rbxassetid://110116685948665",
+    ["rotate-cw"] = "rbxassetid://84183336178654",
+    ["rss"] = "rbxassetid://131789058984793",
+    ["save"] = "rbxassetid://126116963775616",
+    ["scan"] = "rbxassetid://123104789658180",
+    ["search"] = "rbxassetid://121018724060431",
+    ["send"] = "rbxassetid://127751956873796",
+    ["server"] = "rbxassetid://92188766517878",
+    ["settings"] = "rbxassetid://80758916183665",
+    ["settings-2"] = "rbxassetid://135684703553372",
+    ["share-2"] = "rbxassetid://71210767962065",
+    ["shield"] = "rbxassetid://110987169760162",
+    ["shopping-cart"] = "rbxassetid://128420521375441",
+    ["shuffle"] = "rbxassetid://132382786975101",
+    ["skip-back"] = "rbxassetid://70466132711334",
+    ["skip-forward"] = "rbxassetid://124844823753990",
+    ["sliders-horizontal"] = "rbxassetid://85538382643347",
+    ["smartphone"] = "rbxassetid://96623008834511",
+    ["sparkles"] = "rbxassetid://138635884129147",
+    ["square"] = "rbxassetid://86304921356806",
+    ["star"] = "rbxassetid://136141469398409",
+    ["sun"] = "rbxassetid://110150589884127",
+    ["sword"] = "rbxassetid://124448418211665",
+    ["swords"] = "rbxassetid://81872698913435",
+    ["tag"] = "rbxassetid://129104970103940",
+    ["target"] = "rbxassetid://87563802520297",
+    ["terminal"] = "rbxassetid://106783148545356",
+    ["thumbs-down"] = "rbxassetid://87794009914015",
+    ["thumbs-up"] = "rbxassetid://111137070767020",
+    ["timer"] = "rbxassetid://85473888890506",
+    ["trash"] = "rbxassetid://106723740584310",
+    ["trash-2"] = "rbxassetid://109843431391323",
+    ["trending-down"] = "rbxassetid://139309232226438",
+    ["trending-up"] = "rbxassetid://81819858538839",
+    ["triangle-alert"] = "rbxassetid://125920361880643",
+    ["trophy"] = "rbxassetid://131545003268773",
+    ["tv"] = "rbxassetid://135687724791776",
+    ["upload"] = "rbxassetid://138212042425501",
+    ["user"] = "rbxassetid://81589895647169",
+    ["user-check"] = "rbxassetid://81775205032725",
+    ["user-minus"] = "rbxassetid://126976941957511",
+    ["user-plus"] = "rbxassetid://118514469915884",
+    ["users"] = "rbxassetid://115398113982385",
+    ["users-round"] = "rbxassetid://103005444008339",
+    ["video"] = "rbxassetid://107587444636945",
+    ["volume-1"] = "rbxassetid://98514588731639",
+    ["volume-2"] = "rbxassetid://89344380902620",
+    ["volume-x"] = "rbxassetid://139252359189540",
+    ["wallet"] = "rbxassetid://132331555762628",
+    ["wand-sparkles"] = "rbxassetid://82546429942392",
+    ["webhook"] = "rbxassetid://112812457747322",
+    ["wifi"] = "rbxassetid://104669375183960",
+    ["wifi-off"] = "rbxassetid://74113634330106",
+    ["wrench"] = "rbxassetid://112148279212860",
+    ["x"] = "rbxassetid://110786993356448",
+    ["youtube"] = "rbxassetid://123663668456341",
+    ["zap"] = "rbxassetid://130551565616516",
+}
+
+-- older lucide names keep working
+local IconAliases = {
+    home = "house",
+    edit = "pencil",
+    filter = "funnel",
+    grid = "grid-3x3",
+    ["thumb-up"] = "thumbs-up",
+    ["thumb-down"] = "thumbs-down",
+    ["more-horizontal"] = "ellipsis",
+    ["more-vertical"] = "ellipsis-vertical",
+    ["wand-2"] = "wand-sparkles",
+    ["bar-chart-3"] = "chart-column",
+    ["pie-chart"] = "chart-pie",
+    ["check-circle-2"] = "circle-check-big",
+    ["alert-triangle"] = "triangle-alert",
+    ["alert-circle"] = "circle-alert",
+}
+
+local function createIcon(name, size, color, parent)
+    local asset = IconAssets[name]
+    if not asset and type(name) == "string" then
+        asset = IconAssets[IconAliases[name]]
+    end
+    if not asset then return nil end
+    local img = Instance.new("ImageLabel")
+    img.Name = "HubIcon"
+    img.Size = UDim2.new(0, size or 16, 0, size or 16)
+    img.BackgroundTransparency = 1
+    img.Image = asset
+    img.ImageColor3 = color or Color3.fromRGB(255, 255, 255)
+    img.Parent = parent
+    return img
+end
+
+-- public helper: host scripts can use WindUI icons in their own UI
+HafiyHub.Icon = function(name, size, color, parent)
+    return createIcon(name, size, color, parent)
+end
+
 function HafiyHub:Init(config)
     if not game:IsLoaded() then
         game.Loaded:Wait()
@@ -102,8 +366,9 @@ function HafiyHub:Init(config)
             reqW = config.Size.X.Scale * vp.X + config.Size.X.Offset
             reqH = config.Size.Y.Scale * vp.Y + config.Size.Y.Offset
         else
-            reqW = isMobile and 420 or 640
-            reqH = isMobile and 300 or 420
+            -- SMALLER defaults: compact hub on every device
+            reqW = isMobile and 380 or 560
+            reqH = isMobile and 280 or 400
         end
         return UDim2.new(
             0, math.floor(math.clamp(reqW, 280, capW)),
@@ -114,9 +379,34 @@ function HafiyHub:Init(config)
     local windowSize = computeWindowSize()
     local toggleKey = config.ToggleKey or Enum.KeyCode.RightControl
 
-    if Services.CoreGui:FindFirstChild("hafiyHubUI") then
-        Services.CoreGui.hafiyHubUI:Destroy()
+    -- ============================================================
+    -- RE-EXECUTION SAFETY: if the library is initialised twice (the
+    -- script got re-executed), teardown the PREVIOUS window first -
+    -- that kills its RenderStepped loops, input connections and
+    -- mobile bubble - then destroy any GUI shells an older build
+    -- might still have parked in CoreGui.
+    -- ============================================================
+    if type(getgenv().HafiyHubTeardown) == "function" then
+        pcall(getgenv().HafiyHubTeardown)
     end
+    for _, legacyName in ipairs({ "hafiyHubUI", "hafiyHubBubble" }) do
+        local legacy = Services.CoreGui:FindFirstChild(legacyName)
+        if legacy then legacy:Destroy() end
+    end
+
+    -- ============================================================
+    -- UNLOAD REGISTRY: connections that live on SERVICES (RunService,
+    -- UserInputService, the camera) are NOT disconnected when the
+    -- window GUI is destroyed - they would keep firing every frame
+    -- forever. Everything trackConn() registers is drained by
+    -- teardownLib() (X button / Window:Destroy / re-execution).
+    -- ============================================================
+    local LibConns = {}
+    local function trackConn(conn)
+        LibConns[#LibConns + 1] = conn
+        return conn
+    end
+    local teardownLib -- defined once the whole window is built
 
     local ScreenGui = Instance.new("ScreenGui")
     ScreenGui.Name = "hafiyHubUI"
@@ -284,17 +574,17 @@ function HafiyHub:Init(config)
     })
     GlowGradient.Parent = AuroraGlow
 
-    local glowRotConn = Services.RunService.RenderStepped:Connect(function()
+    local glowRotConn = trackConn(Services.RunService.RenderStepped:Connect(function()
         if AuroraGlow and AuroraGlow.Parent then
             GlowGradient.Rotation = (GlowGradient.Rotation - 0.8) % 360
         end
-    end)
+    end))
 
-    local rotConn = Services.RunService.RenderStepped:Connect(function()
+    local rotConn = trackConn(Services.RunService.RenderStepped:Connect(function()
         if OuterBorder and OuterBorder.Parent then
             BorderGradient.Rotation = (BorderGradient.Rotation + 1.2) % 360
         end
-    end)
+    end))
 
     -- Viewport changed (mobile rotation, fullscreen swap): re-clamp the
     -- window size and keep it fully on screen. The aurora halo is kept
@@ -302,7 +592,7 @@ function HafiyHub:Init(config)
     do
         local vpCam = workspace.CurrentCamera
         if vpCam then
-            vpCam:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+            trackConn(vpCam:GetPropertyChangedSignal("ViewportSize"):Connect(function()
                 windowSize = computeWindowSize()
                 OuterBorder.Size = windowSize
                 AuroraGlow.Size = windowSize + UDim2.new(0, 12, 0, 12)
@@ -312,7 +602,7 @@ function HafiyHub:Init(config)
                 absX = math.clamp(absX, 8, math.max(8, vp.X - windowSize.X.Offset - 8))
                 absY = math.clamp(absY, 8, math.max(8, vp.Y - windowSize.Y.Offset - 8))
                 OuterBorder.Position = UDim2.new(0, absX, 0, absY)
-            end)
+            end))
         end
     end
 
@@ -383,11 +673,11 @@ function HafiyHub:Init(config)
     local MinBorderGrad = BorderGradient:Clone()
     MinBorderGrad.Parent = MinWidgetOuter
 
-    local minRotConn = Services.RunService.RenderStepped:Connect(function()
+    local minRotConn = trackConn(Services.RunService.RenderStepped:Connect(function()
         if MinWidgetOuter.Visible and MinWidgetOuter.Parent then
             MinBorderGrad.Rotation = (MinBorderGrad.Rotation + 18) % 360
         end
-    end)
+    end))
 
     local MinWidget = Instance.new("Frame")
     MinWidget.Size = UDim2.new(1, -4, 1, -4)
@@ -448,7 +738,7 @@ function HafiyHub:Init(config)
         end
     end)
 
-    Services.UserInputService.InputChanged:Connect(function(input)
+    trackConn(Services.UserInputService.InputChanged:Connect(function(input)
         if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
             if OuterBorder.Visible then
                 updateDrag(input, OuterBorder)
@@ -456,13 +746,13 @@ function HafiyHub:Init(config)
                 updateDrag(input, MinWidgetOuter)
             end
         end
-    end)
+    end))
 
-    Services.UserInputService.InputEnded:Connect(function(input)
+    trackConn(Services.UserInputService.InputEnded:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             endDrag()
         end
-    end)
+    end))
 
     MinClickBtn.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -559,10 +849,7 @@ function HafiyHub:Init(config)
         local t = tween(OuterBorder, { Size = UDim2.new(0, 0, 0, 0) }, 0.2)
         t:Play()
         t.Completed:Connect(function()
-            rotConn:Disconnect()
-            glowRotConn:Disconnect()
-            minRotConn:Disconnect()
-            ScreenGui:Destroy()
+            if teardownLib then teardownLib() end
         end)
     end)
 
@@ -593,6 +880,31 @@ function HafiyHub:Init(config)
     local Window = {}
     local Flags = {}
 
+    -- ============================================================
+    -- CONFIG SYSTEM state: FlagRegistry[flag] = { get, set } lets
+    -- Window:SaveConfig / Window:LoadConfig persist every flagged
+    -- element (toggles, sliders, dropdowns, keybinds, colours, text).
+    -- Flags carries a metatable so AutoSaveConfig can debounce-save
+    -- whenever any element writes its flag.
+    -- ============================================================
+    local FlagRegistry = {}
+    local configAutoSave = config.AutoSaveConfig == true
+    local saveToken = 0
+    setmetatable(Flags, {
+        __newindex = function(t, k, v)
+            rawset(t, k, v)
+            if configAutoSave then
+                saveToken = saveToken + 1
+                local token = saveToken
+                task.delay(0.75, function()
+                    if token == saveToken then
+                        pcall(Window.SaveConfig, Window, "autosave", true)
+                    end
+                end)
+            end
+        end,
+    })
+
     function Window:Notify(title, text, duration, notifType)
         Notify(title, text, duration, notifType)
     end
@@ -601,7 +913,7 @@ function HafiyHub:Init(config)
         TitleText.Text = newTitle
     end
 
-    function Window:CreateTab(tabName)
+    function Window:CreateTab(tabName, tabIcon)
         local TabBtn = Instance.new("TextButton")
         TabBtn.Size = UDim2.new(0, 0, 1, 0)
         TabBtn.AutomaticSize = Enum.AutomaticSize.X
@@ -614,6 +926,17 @@ function HafiyHub:Init(config)
         TabBtn.ZIndex = 4
         TabBtn.Parent = TabBar
         corner(TabBtn, 6)
+        local TabIconImg = tabIcon and createIcon(tabIcon, 14, Theme.TextDim, TabBtn)
+        if TabIconImg then
+            TabIconImg.Name = "HubTabIcon"
+            TabIconImg.AnchorPoint = Vector2.new(0, 0.5)
+            TabIconImg.Position = UDim2.new(0, 7, 0.5, 0)
+            TabIconImg.ZIndex = 5
+            TabBtn.Text = tabName .. "  "
+            local tabPad = Instance.new("UIPadding")
+            tabPad.PaddingLeft = UDim.new(0, 22)
+            tabPad.Parent = TabBtn
+        end
 
         local TabScroll = Instance.new("ScrollingFrame")
         TabScroll.Name = "Container_" .. tabName
@@ -649,6 +972,8 @@ function HafiyHub:Init(config)
                     BackgroundTransparency = 0.35,
                 }, 0.15):Play()
                 ActiveTabBtn.TextColor3 = Theme.TextDim
+                local oldTabIcon = ActiveTabBtn:FindFirstChild("HubTabIcon")
+                if oldTabIcon then oldTabIcon.ImageColor3 = Theme.TextDim end
             end
             if ActiveContainer then
                 ActiveContainer.Visible = false
@@ -658,6 +983,7 @@ function HafiyHub:Init(config)
                 BackgroundTransparency = 0.05,
             }, 0.15):Play()
             TabBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+            if TabIconImg then TabIconImg.ImageColor3 = Color3.fromRGB(255, 255, 255) end
             TabScroll.Visible = true
             ActiveTabBtn = TabBtn
             ActiveContainer = TabScroll
@@ -685,16 +1011,22 @@ function HafiyHub:Init(config)
             return f
         end
 
-        function Elements:AddSection(text)
+        function Elements:AddSection(text, sectionIcon)
             local f = Instance.new("Frame")
             f.Size = UDim2.new(1, 0, 0, 26)
             f.BackgroundTransparency = 1
             f.LayoutOrder = nextOrder()
             f.Parent = TabScroll
 
+            local secIcon = sectionIcon and createIcon(sectionIcon, 15, Theme.Accent, f)
+            if secIcon then
+                secIcon.AnchorPoint = Vector2.new(0, 0.5)
+                secIcon.Position = UDim2.new(0, 4, 0.5, 0)
+            end
+
             local label = Instance.new("TextLabel")
             label.Size = UDim2.new(1, -8, 1, 0)
-            label.Position = UDim2.new(0, 4, 0, 0)
+            label.Position = UDim2.new(0, secIcon and 24 or 4, 0, 0)
             label.BackgroundTransparency = 1
             label.Text = string.upper(text)
             label.TextColor3 = Theme.Accent
@@ -754,15 +1086,21 @@ function HafiyHub:Init(config)
             b.Parent = f
         end
 
-        function Elements:AddToggle(text, default, callback, flag)
+        function Elements:AddToggle(text, default, callback, flag, toggleIcon)
             callback = callback or function() end
             local state = default and true or false
             if flag then Flags[flag] = state end
 
             local f = makeCard(40)
+            local tglIcon = toggleIcon and createIcon(toggleIcon, 17, Theme.Text, f)
+            if tglIcon then
+                tglIcon.AnchorPoint = Vector2.new(0, 0.5)
+                tglIcon.Position = UDim2.new(0, 10, 0.5, 0)
+            end
+
             local label = Instance.new("TextLabel")
             label.Size = UDim2.new(0.65, 0, 1, 0)
-            label.Position = UDim2.new(0, 12, 0, 0)
+            label.Position = UDim2.new(0, tglIcon and 32 or 12, 0, 0)
             label.BackgroundTransparency = 1
             label.Text = text
             label.TextColor3 = Theme.Text
@@ -801,6 +1139,14 @@ function HafiyHub:Init(config)
             end
             function obj:Get() return state end
 
+            if flag then FlagRegistry[flag] = {
+                get = function() return state end,
+                set = function(v)
+                    obj:Set(v)
+                    callback(state)
+                end,
+            } end
+
             hit.MouseButton1Click:Connect(function()
                 obj:Set(not state)
                 callback(state)
@@ -808,7 +1154,7 @@ function HafiyHub:Init(config)
             return obj
         end
 
-        function Elements:AddButton(text, callback)
+        function Elements:AddButton(text, callback, buttonIcon)
             callback = callback or function() end
             local f = makeCard(38)
             f.BackgroundColor3 = Theme.CardHover
@@ -821,6 +1167,15 @@ function HafiyHub:Init(config)
             btn.Font = FontMain
             btn.TextSize = 13
             btn.Parent = f
+            local btnIcon = buttonIcon and createIcon(buttonIcon, 16, Theme.Text, f)
+            if btnIcon then
+                btnIcon.AnchorPoint = Vector2.new(0, 0.5)
+                btnIcon.Position = UDim2.new(0, 12, 0.5, 0)
+                btn.TextXAlignment = Enum.TextXAlignment.Left
+                local btnPad = Instance.new("UIPadding")
+                btnPad.PaddingLeft = UDim.new(0, 34)
+                btnPad.Parent = btn
+            end
 
             btn.MouseEnter:Connect(function()
                 tween(f, { BackgroundColor3 = Theme.AccentDark }, 0.12):Play()
@@ -854,7 +1209,9 @@ function HafiyHub:Init(config)
             label.TextXAlignment = Enum.TextXAlignment.Left
             label.Parent = f
 
-            local valLabel = Instance.new("TextLabel")
+            -- value readout doubles as an input: click it to type
+            -- an exact value instead of dragging (Enter applies it)
+            local valLabel = Instance.new("TextButton")
             valLabel.Size = UDim2.new(0.3, -12, 0, 20)
             valLabel.Position = UDim2.new(0.7, 0, 0, 4)
             valLabel.BackgroundTransparency = 1
@@ -864,6 +1221,20 @@ function HafiyHub:Init(config)
             valLabel.TextSize = 13
             valLabel.TextXAlignment = Enum.TextXAlignment.Right
             valLabel.Parent = f
+
+            local valBox = Instance.new("TextBox")
+            valBox.Size = UDim2.new(0.3, -12, 0, 20)
+            valBox.Position = UDim2.new(0.7, 0, 0, 4)
+            valBox.Visible = false
+            valBox.BackgroundColor3 = Color3.fromRGB(16, 26, 42)
+            valBox.TextColor3 = Theme.Accent
+            valBox.Font = FontTitle
+            valBox.TextSize = 13
+            valBox.TextXAlignment = Enum.TextXAlignment.Right
+            valBox.ClearTextOnFocus = false
+            valBox.Text = tostring(val)
+            valBox.Parent = f
+            corner(valBox, 4)
 
             local track = Instance.new("Frame")
             track.Size = UDim2.new(1, -24, 0, 6)
@@ -894,18 +1265,39 @@ function HafiyHub:Init(config)
                     update(input)
                 end
             end)
-            Services.UserInputService.InputChanged:Connect(function(input)
+            trackConn(Services.UserInputService.InputChanged:Connect(function(input)
                 if draggingSlider and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
                     update(input)
                 end
-            end)
-            Services.UserInputService.InputEnded:Connect(function(input)
+            end))
+            trackConn(Services.UserInputService.InputEnded:Connect(function(input)
                 if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                     draggingSlider = false
                 end
+            end))
+
+            -- exact-value typing: applies on Enter or focus loss
+            local obj
+            valLabel.MouseButton1Click:Connect(function()
+                valBox.Text = tostring(val)
+                valBox.Visible = true
+                valLabel.Visible = false
+                valBox:CaptureFocus()
+            end)
+            valBox.FocusLost:Connect(function()
+                local typed = tonumber(valBox.Text)
+                if typed then
+                    typed = math.clamp(math.floor(typed + 0.5), min, max)
+                    if typed ~= val then
+                        obj:Set(typed)
+                        callback(typed)
+                    end
+                end
+                valBox.Visible = false
+                valLabel.Visible = true
             end)
 
-            local obj = {}
+            obj = {}
             function obj:Set(v)
                 val = math.clamp(v, min, max)
                 local rel = (val - min) / math.max(max - min, 1)
@@ -914,6 +1306,16 @@ function HafiyHub:Init(config)
                 if flag then Flags[flag] = val end
             end
             function obj:Get() return val end
+            if flag then FlagRegistry[flag] = {
+                get = function() return val end,
+                set = function(v)
+                    v = tonumber(v)
+                    if v then
+                        obj:Set(v)
+                        callback(val)
+                    end
+                end,
+            } end
             return obj
         end
 
@@ -954,6 +1356,14 @@ function HafiyHub:Init(config)
             local obj = {}
             function obj:Set(v) box.Text = tostring(v or "") end
             function obj:Get() return box.Text end
+            if flag then FlagRegistry[flag] = {
+                get = function() return box.Text end,
+                set = function(v)
+                    obj:Set(v)
+                    if flag then Flags[flag] = box.Text end
+                    callback(box.Text, false)
+                end,
+            } end
             return obj
         end
 
@@ -998,10 +1408,20 @@ function HafiyHub:Init(config)
             arrow.TextSize = 14
             arrow.Parent = f
 
-            local holder = Instance.new("Frame")
-            holder.Size = UDim2.new(1, -16, 0, #options * (optH + 4))
+            -- Options live in an inner scrolling list (max height
+            -- DROPDOWN_MAX_H) so big option sets - like a full song
+            -- list - never stretch the card past the screen.
+            local DROPDOWN_MAX_H = 240
+            local optionsH = #options * (optH + 4)
+
+            local holder = Instance.new("ScrollingFrame")
+            holder.Size = UDim2.new(1, -16, 0, optionsH)
             holder.Position = UDim2.new(0, 8, 0, headerH + 2)
             holder.BackgroundTransparency = 1
+            holder.BorderSizePixel = 0
+            holder.ScrollBarThickness = 2
+            holder.ScrollBarImageColor3 = Theme.Accent
+            holder.CanvasSize = UDim2.new(0, 0, 0, optionsH)
             holder.Parent = f
 
             local hLayout = Instance.new("UIListLayout")
@@ -1010,35 +1430,52 @@ function HafiyHub:Init(config)
 
             local function setOpen(v)
                 isOpen = v
-                local target = isOpen and (headerH + #options * (optH + 4) + 8) or headerH
+                local listH = math.min(optionsH, DROPDOWN_MAX_H)
+                local target = isOpen and (headerH + listH + 8) or headerH
                 tween(f, { Size = UDim2.new(1, 0, 0, target) }, 0.22):Play()
                 arrow.Text = isOpen and "▴" or "▾"
             end
 
+            -- (re)fill the option list: used at build time and by
+            -- obj:UpdateOptions() so host scripts can filter options
+            -- live (e.g. a song search box).
+            local function rebuildOptions(newOptions)
+                options = newOptions or options
+                for _, child in ipairs(holder:GetChildren()) do
+                    if child:IsA("TextButton") then
+                        child:Destroy()
+                    end
+                end
+                for _, opt in ipairs(options) do
+                    local ob = Instance.new("TextButton")
+                    ob.Size = UDim2.new(1, 0, 0, optH)
+                    ob.BackgroundColor3 = Theme.CardHover
+                    ob.BackgroundTransparency = 0.3
+                    ob.Text = tostring(opt)
+                    ob.TextColor3 = Theme.Text
+                    ob.Font = FontMain
+                    ob.TextSize = 12
+                    ob.Parent = holder
+                    corner(ob, 5)
+
+                    ob.MouseButton1Click:Connect(function()
+                        selected = opt
+                        label.Text = text .. ": " .. tostring(selected)
+                        if flag then Flags[flag] = selected end
+                        setOpen(false)
+                        callback(selected)
+                    end)
+                end
+                optionsH = #options * (optH + 4)
+                holder.CanvasSize = UDim2.new(0, 0, 0, optionsH)
+                holder.Size = UDim2.new(1, -16, 0, optionsH)
+            end
+
+            rebuildOptions(options)
+
             header.MouseButton1Click:Connect(function()
                 setOpen(not isOpen)
             end)
-
-            for _, opt in ipairs(options) do
-                local ob = Instance.new("TextButton")
-                ob.Size = UDim2.new(1, 0, 0, optH)
-                ob.BackgroundColor3 = Theme.CardHover
-                ob.BackgroundTransparency = 0.3
-                ob.Text = tostring(opt)
-                ob.TextColor3 = Theme.Text
-                ob.Font = FontMain
-                ob.TextSize = 12
-                ob.Parent = holder
-                corner(ob, 5)
-
-                ob.MouseButton1Click:Connect(function()
-                    selected = opt
-                    label.Text = text .. ": " .. tostring(selected)
-                    if flag then Flags[flag] = selected end
-                    setOpen(false)
-                    callback(selected)
-                end)
-            end
 
             local obj = {}
             function obj:Set(v)
@@ -1047,6 +1484,22 @@ function HafiyHub:Init(config)
                 if flag then Flags[flag] = selected end
             end
             function obj:Get() return selected end
+            if flag then FlagRegistry[flag] = {
+                get = function() return selected end,
+                set = function(v)
+                    if type(v) == "string" then
+                        obj:Set(v)
+                        callback(v)
+                    end
+                end,
+            } end
+            function obj:UpdateOptions(newOptions)
+                rebuildOptions(newOptions)
+                if isOpen then
+                    local listH = math.min(optionsH, DROPDOWN_MAX_H)
+                    tween(f, { Size = UDim2.new(1, 0, 0, headerH + listH + 8) }, 0.22):Play()
+                end
+            end
             return obj
         end
 
@@ -1054,6 +1507,7 @@ function HafiyHub:Init(config)
             callback = callback or function() end
             options = options or {}
             local selected = {}
+            local optionButtons = {}
             local isOpen = false
             local headerH = 40
             local optH = 28
@@ -1130,6 +1584,7 @@ function HafiyHub:Init(config)
                 ob.TextXAlignment = Enum.TextXAlignment.Left
                 ob.Parent = holder
                 corner(ob, 5)
+                optionButtons[opt] = ob
 
                 ob.MouseButton1Click:Connect(function()
                     selected[opt] = not selected[opt]
@@ -1155,6 +1610,33 @@ function HafiyHub:Init(config)
                 end
                 return list
             end
+            function obj:Set(list)
+                selected = {}
+                for _, opt in ipairs(list or {}) do
+                    selected[tostring(opt)] = true
+                end
+                for opt, ob in pairs(optionButtons) do
+                    if selected[opt] then
+                        ob.BackgroundTransparency = 0.1
+                        ob.TextColor3 = Theme.Lime
+                        ob.Text = "✓ " .. tostring(opt)
+                    else
+                        ob.BackgroundTransparency = 0.35
+                        ob.TextColor3 = Theme.TextDim
+                        ob.Text = "  " .. tostring(opt)
+                    end
+                end
+                refreshLabel()
+            end
+            if flag then FlagRegistry[flag] = {
+                get = function() return obj:Get() end,
+                set = function(v)
+                    if type(v) == "table" then
+                        obj:Set(v)
+                        callback(obj:Get())
+                    end
+                end,
+            } end
             return obj
         end
 
@@ -1193,7 +1675,7 @@ function HafiyHub:Init(config)
                 keyBtn.TextColor3 = Theme.Warning
             end)
 
-            Services.UserInputService.InputBegan:Connect(function(input, gp)
+            trackConn(Services.UserInputService.InputBegan:Connect(function(input, gp)
                 if not listening then return end
                 if input.UserInputType == Enum.UserInputType.Keyboard then
                     key = input.KeyCode
@@ -1203,14 +1685,14 @@ function HafiyHub:Init(config)
                     if flag then Flags[flag] = key.Name end
                     callback(key)
                 end
-            end)
+            end))
 
-            Services.UserInputService.InputBegan:Connect(function(input, gp)
+            trackConn(Services.UserInputService.InputBegan:Connect(function(input, gp)
                 if gp or listening then return end
                 if input.KeyCode == key then
                     callback(key)
                 end
-            end)
+            end))
 
             local obj = {}
             function obj:Set(k)
@@ -1219,6 +1701,18 @@ function HafiyHub:Init(config)
                 if flag then Flags[flag] = key.Name end
             end
             function obj:Get() return key end
+            if flag then FlagRegistry[flag] = {
+                get = function() return key and key.Name or "" end,
+                set = function(v)
+                    if type(v) == "string" then
+                        local ok, kk = pcall(function() return Enum.KeyCode[v] end)
+                        if ok and kk then
+                            obj:Set(kk)
+                            callback(kk)
+                        end
+                    end
+                end,
+            } end
             return obj
         end
 
@@ -1319,32 +1813,279 @@ function HafiyHub:Init(config)
                 swatch.BackgroundColor3 = color
             end
             function obj:Get() return color end
+            if flag then FlagRegistry[flag] = {
+                get = function() return { color.R, color.G, color.B } end,
+                set = function(v)
+                    if type(v) == "table" and v[1] and v[2] and v[3] then
+                        local c = Color3.new(v[1], v[2], v[3])
+                        obj:Set(c)
+                        callback(c)
+                    end
+                end,
+            } end
             return obj
         end
 
         return Elements
     end
 
-    Services.UserInputService.InputBegan:Connect(function(input, gp)
+    local function ToggleWindow()
+        if OuterBorder.Visible then
+            MinimizeUI()
+        else
+            OpenUI()
+        end
+    end
+
+    trackConn(Services.UserInputService.InputBegan:Connect(function(input, gp)
         if gp then return end
         if input.KeyCode == toggleKey then
-            if OuterBorder.Visible then
-                MinimizeUI()
-            else
-                OpenUI()
+            ToggleWindow()
+        end
+    end))
+
+    -- Host scripts can toggle the hub from code too: Window:Toggle()
+    Window.Toggle = ToggleWindow
+
+    -- Runtime toggle-key rebind (PC): Window:SetToggleKey(Enum.KeyCode.F)
+    -- swaps the open/close hotkey live; mobile keeps the "H" bubble.
+    function Window:SetToggleKey(key)
+        toggleKey = key or Enum.KeyCode.RightControl
+    end
+
+    function Window:GetToggleKey()
+        return toggleKey
+    end
+
+    -- Is the main window currently on screen?
+    function Window:IsOpen()
+        return OuterBorder.Visible
+    end
+
+    -- ============================================================
+    -- MOBILE TOGGLE BUBBLE (PC + mobile support): phones and tablets
+    -- have no RightControl, so when touch input is detected a small
+    -- draggable "H" bubble floats on screen - tap it to open/close
+    -- the hub, drag it to park it anywhere. PC keeps the toggle key.
+    -- ============================================================
+    local hubBubbleGui = nil
+    local hubBubbleRot = nil
+
+    if Services.UserInputService.TouchEnabled and not (Services.UserInputService.KeyboardEnabled or Services.UserInputService.MouseEnabled) then
+        hubBubbleGui = Instance.new("ScreenGui")
+        hubBubbleGui.Name = "hafiyHubBubble"
+        hubBubbleGui.ResetOnSpawn = false
+        hubBubbleGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        hubBubbleGui.Parent = Services.CoreGui
+
+        -- mini aurora ring: the same blue <-> lime loop as the window
+        local BubbleRing = Instance.new("Frame")
+        BubbleRing.Name = "BubbleRing"
+        BubbleRing.Size = UDim2.new(0, 50, 0, 50)
+        BubbleRing.Position = UDim2.new(0, 14, 0.5, -25)
+        BubbleRing.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+        BubbleRing.BorderSizePixel = 0
+        BubbleRing.Parent = hubBubbleGui
+        corner(BubbleRing, 25)
+
+        local BubbleGrad = Instance.new("UIGradient")
+        BubbleGrad.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0.00, Color3.fromRGB(0, 170, 255)),
+            ColorSequenceKeypoint.new(0.50, Color3.fromRGB(190, 255, 60)),
+            ColorSequenceKeypoint.new(1.00, Color3.fromRGB(0, 170, 255)),
+        })
+        BubbleGrad.Parent = BubbleRing
+
+        hubBubbleRot = trackConn(Services.RunService.RenderStepped:Connect(function()
+            if BubbleGrad and BubbleGrad.Parent then
+                BubbleGrad.Rotation = (BubbleGrad.Rotation + 1.2) % 360
+            end
+        end))
+
+        local BubbleCore = Instance.new("Frame")
+        BubbleCore.Name = "BubbleCore"
+        BubbleCore.Size = UDim2.new(1, -8, 1, -8)
+        BubbleCore.Position = UDim2.new(0, 4, 0, 4)
+        BubbleCore.BackgroundColor3 = Color3.fromRGB(8, 12, 20)
+        BubbleCore.BorderSizePixel = 0
+        BubbleCore.Parent = BubbleRing
+        corner(BubbleCore, 21)
+
+        local BubbleLetter = Instance.new("TextLabel")
+        BubbleLetter.Size = UDim2.new(1, 0, 1, 0)
+        BubbleLetter.BackgroundTransparency = 1
+        BubbleLetter.Text = "H"
+        BubbleLetter.TextColor3 = Color3.fromRGB(255, 255, 255)
+        BubbleLetter.Font = FontTitle
+        BubbleLetter.TextSize = 20
+        BubbleLetter.Parent = BubbleCore
+
+        local BubbleHit = Instance.new("TextButton")
+        BubbleHit.Size = UDim2.new(1, 0, 1, 0)
+        BubbleHit.BackgroundTransparency = 1
+        BubbleHit.Text = ""
+        BubbleHit.Parent = BubbleRing
+
+        -- drag + tap: moving less than 8 px counts as a tap
+        local bubbleStart = nil
+        local bubbleOrigin = nil
+        local bubbleMoved = false
+
+        BubbleHit.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                bubbleStart = input.Position
+                bubbleOrigin = BubbleRing.Position
+                bubbleMoved = false
+            end
+        end)
+
+        trackConn(Services.UserInputService.InputChanged:Connect(function(input)
+            if bubbleStart and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                local dx = input.Position.X - bubbleStart.X
+                local dy = input.Position.Y - bubbleStart.Y
+                if math.abs(dx) + math.abs(dy) > 8 then
+                    bubbleMoved = true
+                end
+                if bubbleMoved then
+                    local cam = workspace.CurrentCamera
+                    local vp = cam and cam.ViewportSize or Vector2.new(1366, 768)
+                    local bx = math.clamp(bubbleOrigin.X.Offset + dx, 4, math.max(4, vp.X - 54))
+                    local by = math.clamp(bubbleOrigin.Y.Offset + dy, 4, math.max(4, vp.Y - 54))
+                    BubbleRing.Position = UDim2.new(0, bx, 0, by)
+                end
+            end
+        end))
+
+        trackConn(Services.UserInputService.InputEnded:Connect(function(input)
+            if bubbleStart and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+                if not bubbleMoved then
+                    ToggleWindow()
+                end
+                bubbleStart = nil
+            end
+        end))
+    end
+
+    -- ============================================================
+    -- CONFIG SYSTEM: save / load flagged element values as JSON in
+    -- the executor's file system ("HafiyHub" folder). Every call is
+    -- guarded: executors without writefile just get a notification.
+    --   Window:SaveConfig("name")   Window:LoadConfig("name")
+    --   Window:GetConfigs()         -> table of saved config names
+    -- Init({ AutoSaveConfig = true }) keeps an "autosave" file fresh
+    -- (debounced 0.75s) on every flagged element change. Pass a second
+    -- true argument to Save/Load for silent mode (no notifications).
+    -- ============================================================
+    local CONFIG_FOLDER = "HafiyHub"
+
+    local function configPath(name)
+        return CONFIG_FOLDER .. "/" .. titleName .. "_" .. tostring(name) .. ".json"
+    end
+
+    local function hasFileAPI()
+        return type(writefile) == "function" and type(readfile) == "function"
+            and type(isfolder) == "function" and type(isfile) == "function"
+    end
+
+    function Window:SaveConfig(name, silent)
+        name = tostring(name or "default")
+        if not hasFileAPI() then
+            if not silent then Window:Notify("Config", "This executor has no file system", 3) end
+            return false
+        end
+        local data = {}
+        for flagName, reg in pairs(FlagRegistry) do
+            data[flagName] = reg.get()
+        end
+        local ok, err = pcall(function()
+            if not isfolder(CONFIG_FOLDER) then makefolder(CONFIG_FOLDER) end
+            writefile(configPath(name), Services.HttpService:JSONEncode(data))
+        end)
+        if ok then
+            if not silent then Window:Notify("Config", "Settings saved: " .. name, 2) end
+        else
+            if not silent then Window:Notify("Config", "Save failed: " .. tostring(err), 3) end
+        end
+        return ok
+    end
+
+    function Window:LoadConfig(name, silent)
+        name = tostring(name or "default")
+        if not hasFileAPI() then
+            if not silent then Window:Notify("Config", "This executor has no file system", 3) end
+            return false
+        end
+        local ok, data = pcall(function()
+            if not isfile(configPath(name)) then error("missing") end
+            return Services.HttpService:JSONDecode(readfile(configPath(name)))
+        end)
+        if not ok or type(data) ~= "table" then
+            if not silent then Window:Notify("Config", "No config named: " .. name, 3) end
+            return false
+        end
+        local applied = 0
+        for flagName, value in pairs(data) do
+            local reg = FlagRegistry[flagName]
+            if reg then
+                pcall(function()
+                    reg.set(value)
+                    applied = applied + 1
+                end)
             end
         end
-    end)
+        if not silent then Window:Notify("Config", "Loaded " .. applied .. " settings", 2) end
+        return true
+    end
+
+    function Window:GetConfigs()
+        local list = {}
+        if not hasFileAPI() or type(listfiles) ~= "function" then return list end
+        pcall(function()
+            if isfolder(CONFIG_FOLDER) then
+                for _, path in ipairs(listfiles(CONFIG_FOLDER)) do
+                    local slash = path:find("/", 1, true) or 0
+                    local back = path:find(string.char(92), 1, true) or 0
+                    local cut = math.max(slash, back)
+                    local base = cut > 0 and path:sub(cut + 1) or path
+                    if base:sub(1, #titleName + 1) == titleName .. "_" and base:sub(-5) == ".json" then
+                        table.insert(list, base:sub(#titleName + 2, -6))
+                    end
+                end
+            end
+        end)
+        return list
+    end
 
     function Window:GetFlags()
         return Flags
     end
 
-    function Window:Destroy()
-        rotConn:Disconnect()
-        glowRotConn:Disconnect()
-        minRotConn:Disconnect()
+    -- ============================================================
+    -- FULL TEARDOWN (unload): disconnects every tracked service
+    -- connection (aurora loops, keybinds, drag handlers, slider
+    -- drags, viewport watcher, bubble), removes the mobile bubble,
+    -- flushes a pending AutoSaveConfig write and destroys the GUI.
+    -- Runs on the title-bar X, on Window:Destroy() and on the next
+    -- Init() (re-execution) via getgenv().HafiyHubTeardown.
+    -- ============================================================
+    teardownLib = function()
+        for _, conn in ipairs(LibConns) do
+            pcall(function() conn:Disconnect() end)
+        end
+        if hubBubbleRot then hubBubbleRot:Disconnect() end
+        if hubBubbleGui then hubBubbleGui:Destroy() end
+        if configAutoSave then
+            pcall(Window.SaveConfig, Window, "autosave", true)
+        end
+        if getgenv().HafiyHubTeardown == teardownLib then
+            getgenv().HafiyHubTeardown = nil
+        end
         ScreenGui:Destroy()
+    end
+    getgenv().HafiyHubTeardown = teardownLib
+
+    function Window:Destroy()
+        teardownLib()
     end
 
     return Window
@@ -1667,6 +2408,7 @@ getgenv().HafiyHubLoggerAPI = {
 end
 
 -- Library API: host scripts use HafiyHub.Logger.SendExecutionEmbed()
+HafiyHub.Version = "2.4.0"
 HafiyHub.Logger = getgenv().HafiyHubLoggerAPI
 
 return HafiyHub
